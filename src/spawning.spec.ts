@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { spawnMonster, spawnMonsterByIdentity, spawnMonsterFromData, spawnMonsters, spawnMonstersFromData, computeFormationPositions, clampSpawnCount, applyTokenFallback } from './spawning';
-import { METADATA_KEY, BUBBLES_NAME } from './Background';
+import { METADATA_KEY, BUBBLES_NAME, BUBBLES_METADATA_KEY, BUBBLES_HIDE } from './Background';
 import * as api from './api';
 import OBR from '@owlbear-rodeo/sdk';
 
@@ -14,7 +14,6 @@ vi.mock('@owlbear-rodeo/sdk', () => {
     const imageBuilder = {
         position: vi.fn().mockReturnThis(),
         layer: vi.fn().mockReturnThis(),
-        locked: vi.fn().mockReturnThis(),
         name: vi.fn().mockReturnThis(),
         metadata: vi.fn().mockReturnThis(),
         build: vi.fn().mockReturnValue({ id: 'mock-item' }),
@@ -106,7 +105,7 @@ describe('spawning.ts - spawnMonster', () => {
         expect(OBR.scene.items.addItems).toHaveBeenCalledTimes(1);
     });
 
-    it('locks every spawned token so monsters default to DM-only', async () => {
+    it('marks every spawned token Dungeon Master Only in Stat Bubbles', async () => {
         vi.spyOn(api, 'fetchMonsterData').mockResolvedValueOnce({
             name: 'Owlbear',
             source: 'MM',
@@ -120,9 +119,9 @@ describe('spawning.ts - spawnMonster', () => {
 
         const { buildImage } = await import('@owlbear-rodeo/sdk');
         const builder = vi.mocked(buildImage).mock.results[0].value;
-        expect(builder.locked).toHaveBeenCalledTimes(3);
-        for (const call of builder.locked.mock.calls) {
-            expect(call[0]).toBe(true);
+        expect(builder.metadata).toHaveBeenCalledTimes(3);
+        for (const call of builder.metadata.mock.calls) {
+            expect(call[0][BUBBLES_METADATA_KEY][BUBBLES_HIDE]).toBe(true);
         }
     });
 });

@@ -1,7 +1,7 @@
 import OBR, { buildImage, type Item } from "@owlbear-rodeo/sdk";
 import { fetchMonsterData, fetchMonsterByIdentity, extractAC, extractHP, getMonsterDimensions, type Monster } from "./api";
 import { getFallbackTokenUrl } from "./tokenFallback";
-import { METADATA_KEY, BUBBLES_METADATA_KEY, BUBBLES_NAME } from "./Background";
+import { METADATA_KEY, BUBBLES_METADATA_KEY, BUBBLES_HIDE, BUBBLES_NAME } from "./Background";
 
 export type Formation = "row" | "grid" | "column";
 
@@ -96,19 +96,18 @@ export function buildMonsterImageItem(
         .position(position)
         // No .scale() - we rely on native sizing for extension compatibility
         .layer("CHARACTER")
-        // Spawned monsters are GM-only by default: `locked` is what OBR exposes
-        // for "players can't touch this". Stat Bubbles and our own metadata
-        // updates go through the SDK, so they keep working on locked tokens.
-        .locked(true)
         .name(displayName)
         .metadata({
             [METADATA_KEY]: structuredClone(monster),
+            // Stat Bubbles reads `hide` as its "Dungeon Master Only" switch:
+            // true drops the PLAYER-role "Edit Stats" context menu (its filter
+            // requires hide != true) and hides the bubbles from players.
             [BUBBLES_METADATA_KEY]: {
                 "health": hp,
                 "max health": hp,
                 "armor class": ac,
                 "temporary health": 0,
-                "hide": false
+                [BUBBLES_HIDE]: true
             },
             [BUBBLES_NAME]: displayName,
         })
