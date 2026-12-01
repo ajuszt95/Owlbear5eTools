@@ -1,6 +1,6 @@
 import { useState } from "react";
 import OBR from "@owlbear-rodeo/sdk";
-import { EXTENSION_ID, METADATA_KEY, BUBBLES_METADATA_KEY, BUBBLES_NAME } from "./Background";
+import { EXTENSION_ID, METADATA_KEY, BUBBLES_METADATA_KEY, BUBBLES_HIDE, BUBBLES_NAME } from "./Background";
 import { fetchMonsterData, fetchMonsterByIdentity, extractAC, extractHP } from "./api";
 import MonsterSearchInput from "./MonsterSearchInput";
 import type { MonsterIndexEntry } from "./monsterIndex";
@@ -49,7 +49,9 @@ export default function ImportPopover() {
                     "max health": hp,
                     "armor class": ac,
                     "temporary health": 0,
-                    "hide": false
+                    // Stat Bubbles' "Dungeon Master Only" switch: hide != true
+                    // is what lets players open its "Edit Stats" menu.
+                    [BUBBLES_HIDE]: true
                 };
 
                 // Sync name ONLY for Stat Bubbles metadata
