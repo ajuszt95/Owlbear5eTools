@@ -96,6 +96,10 @@ export function buildMonsterImageItem(
         .position(position)
         // No .scale() - we rely on native sizing for extension compatibility
         .layer("CHARACTER")
+        // Spawned monsters are GM-only by default: `locked` is what OBR exposes
+        // for "players can't touch this". Stat Bubbles and our own metadata
+        // updates go through the SDK, so they keep working on locked tokens.
+        .locked(true)
         .name(displayName)
         .metadata({
             [METADATA_KEY]: structuredClone(monster),
