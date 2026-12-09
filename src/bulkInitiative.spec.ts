@@ -249,6 +249,20 @@ describe('bulkInitiative.ts', () => {
             const requestPayload = mockedSendMessage.mock.calls[1][1] as Record<string, unknown>;
             expect(requestPayload.diceNotation).toBe('1d20+2 # Initiative Goblin 1');
             expect(requestPayload.rollTarget).toBe('everyone');
+            // Dice+ shows "<rollAs> · <player>" — the token name, not the player's.
+            expect(requestPayload.rollAs).toBe('Goblin 1');
+        });
+
+        it('omits rollAs when neither the token nor the stat block has a name', async () => {
+            answerDicePlus(15);
+            await runBulkInitiative({
+                tokens: [{ id: 'a', name: '', monster: { name: '', source: 'MM', dex: 14 } as never }],
+                overwrite: false,
+                existing: new Map([['a', undefined]]),
+                ctx: { engine: 'dice-plus', rollTarget: 'everyone', advantage: 'normal', interRollGapMs: 0 },
+            });
+            const requestPayload = mockedSendMessage.mock.calls[1][1] as Record<string, unknown>;
+            expect(requestPayload).not.toHaveProperty('rollAs');
         });
 
         it('falls back to a local roll on Dice+ timeout and still settles', async () => {

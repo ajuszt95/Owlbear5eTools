@@ -66,7 +66,7 @@ index.html#/view?id=ID     → <ViewPopover />   (full stat block viewer, 350×6
 
 ### `src/ViewPopover.tsx`
 - The main stat block viewer. Opened by right-clicking a token that **already has** monster metadata. Full 5e stat block rendering: ability scores, saves, skills, actions, reactions, legendary actions, mythic actions, spellcasting, tables, lists, insets.
-- **Dice integration**: supports **Dice+** and **Basic** rolling modes. In Dice+ mode, pings `dice-plus/isReady` and broadcasts rolls to `dice-plus/roll-request`. In Basic mode, evaluates dice formulas locally and displays results via `OBR.notification.show()` with Nat 1/20 indicators while locking roll target to Self. Both roll target and roll engine are persisted in `localStorage`.
+- **Dice integration**: supports **Dice+** and **Basic** rolling modes. In Dice+ mode, pings `dice-plus/isReady` and broadcasts rolls to `dice-plus/roll-request`. Every Dice+ request carries `rollAs` (`rollAsName` in `src/utils/dicePlus.ts`): the creature's on-map token name, falling back to the stat block name, markup-stripped and capped at 40 chars, so Dice+ attributes results, history and Discord to the monster ("Goblin 1 · Theo"). Older Dice+ versions ignore the field, so there is nothing to gate. In Basic mode, evaluates dice formulas locally and displays results via `OBR.notification.show()` with Nat 1/20 indicators while locking roll target to Self. Both roll target and roll engine are persisted in `localStorage`.
 - **Remove button**: strips all metadata keys and resets token name to "Token", then closes the popover.
 
 ### `src/utils/diceRoller.ts`
@@ -76,6 +76,9 @@ index.html#/view?id=ID     → <ViewPopover />   (full stat block viewer, 350×6
 ### `src/utils/renderer.ts`
 - `render5etoolsText(text)` — tokenizer for 5e.tools `{@tag value}` markup. Returns an array of `RenderSegment` objects (`{ type: 'text' }` or `{ type: 'roll', formula, label }`). Handles: `@atk`, `@hit`, `@damage`, `@dice`, `@dc`, `@sav`, `@recharge`, `@scaleDice`, and several action-result tags.
 - `render5etoolsPlainText(text)` - strips markup to plain string (used in metadata fields and display strings like AC conditions).
+
+### `src/utils/dicePlus.ts`
+- Helpers for the Dice+ broadcast contract. `rollAsName(...candidates)` builds the `rollAs` field: first non-empty candidate wins (callers pass on-map token name, then stat block name), 5e.tools markup stripped, whitespace collapsed, capped at Dice+'s 40-character display limit; returns `undefined` so the field is omitted rather than sent empty.
 
 ### `src/utils/gameLog.ts`
 - Mirrors stat-block rolls into the DDB Game Log extension on `com.ddbgamelog/api/roll` (`destination: 'LOCAL'`), schema v1. Basic rolls are translated from `RollResult`; Dice+ rolls are translated from the async `roll-result` payload via a `rollId → intent` registry in `ViewPopover`. Private rolls (`rollTarget === 'self'`) carry `hidden: true`. Payloads over 15 kB are dropped, never truncated. Card labels come from the owning action (`renderEntries`/`renderSpellcasting`/ability tables thread it down), markup-stripped by `resolveActionLabel` so `{@spell fire bolt|PHB}` logs as "fire bolt"; with no action name it falls back to the button label.
