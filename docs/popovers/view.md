@@ -62,8 +62,10 @@ The stat-block viewer supports two roll modes via the **Roll Engine** toggle:
 
 1. **Dice+ (Default)**: Broadcasts roll requests over OBR broadcast channels to the 3rd-party Dice+ extension.
    - On mount, polls `dice-plus/isReady` until Dice+ confirms ready.
-   - Click broadcasts `{ rollId, playerId, playerName, rollTarget, diceNotation, showResults, timestamp, source }` to `dice-plus/roll-request`.
+   - Click broadcasts `{ rollId, playerId, playerName, rollTarget, diceNotation, showResults, timestamp, source, rollAs }` to `dice-plus/roll-request`.
+   - `rollAs` names the owner of the roll — Dice+ prints it beside the player in its results, history, stats and Discord (`Goblin 1 · Theo`). The on-map token name comes first so numbered siblings stay apart; the stat block name is the fallback. It is display only (the player's id, colour and dice stats stay theirs), capped at 40 characters, and ignored by Dice+ versions that predate the field. Built by `rollAsName` in [`src/utils/dicePlus.ts`](../../src/utils/dicePlus.ts).
    - Supports rolling to **Everyone** or **Self**.
+   - Initiative rolls (single and bulk) carry the same `rollAs`, so a creature's initiative is attributed to the creature.
 2. **Basic (Local fallback)**: Evaluates dice formulas locally using `src/utils/diceRoller.ts` without relying on external extensions.
    - Displays result toasts directly on the tabletop via `OBR.notification.show()`.
    - Automatically forces and locks the **Roll to** option to **Self** (unclickable/disabled).

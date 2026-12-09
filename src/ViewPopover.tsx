@@ -3,6 +3,7 @@ import OBR from "@owlbear-rodeo/sdk";
 import { METADATA_KEY, BUBBLES_METADATA_KEY, EXTENSION_ID, INITIATIVE_METADATA_KEY } from "./Background";
 import { render5etoolsText, render5etoolsPlainText, type RenderSegment } from "./utils/renderer";
 import { applyAdvantageNotation, critFormula, evaluateRoll, keptD20FromDicePlus, type Advantage } from "./utils/diceRoller";
+import { rollAsName } from "./utils/dicePlus";
 import { dexModifier, initiativeNotation, initiativeTiebreakTotal, rollInitiativeBasic, writeInitiative } from "./initiative";
 import { useGameLog, GameLogContext, type GameLogApi } from "./utils/gameLogContext";
 import {
@@ -196,6 +197,12 @@ type RollControls = {
     critArmed: boolean;
     setCritArmed: (armed: boolean) => void;
     resetAdvantage: () => void;
+    /**
+     * Name Dice+ prints beside the roller for every roll from this stat block
+     * ("Assassin · Theo"). Display only, and absent when the creature has no
+     * usable name — see `rollAsName`.
+     */
+    rollAs?: string;
 };
 
 const RollButton = ({ segment, active, rollTarget, rollEngine, isRolling, setIsRolling, rollControls, action }: {
@@ -284,6 +291,9 @@ const RollButton = ({ segment, active, rollTarget, rollEngine, isRolling, setIsR
                 showResults: true,
                 timestamp: ts,
                 source: EXTENSION_ID,
+                // Attribute the roll to the creature, not just the player.
+                // Older Dice+ versions ignore the field.
+                ...(rollControls.rollAs ? { rollAs: rollControls.rollAs } : {}),
             };
 
             gameLog?.registerPending(rid, {
@@ -679,7 +689,16 @@ export default function ViewPopover() {
         setRollAdvantage("normal");
         localStorage.setItem("5etools-roll-adv", "normal");
     };
-    const rollControls: RollControls = { advantage: rollAdvantage, critArmed, setCritArmed, resetAdvantage };
+    const rollControls: RollControls = {
+        advantage: rollAdvantage,
+        critArmed,
+        setCritArmed,
+        resetAdvantage,
+        // On-map token name first: that is what the GM sees, and it keeps
+        // numbered siblings apart in Dice+ history. Stat block name covers
+        // tokens still carrying their import default.
+        rollAs: rollAsName(tokenName, monster?._displayName, monster?.name),
+    };
 
     useEffect(() => {
         let pingInterval: any;
@@ -813,6 +832,8 @@ export default function ViewPopover() {
         if (rollEngine === 'dice-plus' && isRolling) return;
 
         const monsterName = monster._displayName || monster.name || "creature";
+        // Same attribution rule as stat block rolls (token name first).
+        const initiativeRollAs = rollAsName(tokenName, monster._displayName, monster.name);
         const mod = dexModifier(monster.dex);
 
         // ── Basic engine: local roll, then write ──────────────────────────────
@@ -906,6 +927,9 @@ export default function ViewPopover() {
                 showResults: true,
                 timestamp: ts,
                 source: EXTENSION_ID,
+                // Initiative belongs to the creature, same attribution rule as
+                // stat block rolls.
+                ...(initiativeRollAs ? { rollAs: initiativeRollAs } : {}),
             };
             await OBR.broadcast.sendMessage("dice-plus/roll-request", payload, { destination: 'ALL' });
             // Issue #23: one-shot advantage — every dispatched roll resets to Normal.

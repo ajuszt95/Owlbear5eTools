@@ -10,6 +10,7 @@ import {
     writeInitiative,
 } from "./initiative";
 import type { Advantage } from "./utils/diceRoller";
+import { rollAsName } from "./utils/dicePlus";
 
 /** A scene token carrying our monster metadata (player tokens never have it). */
 export interface BulkToken {
@@ -135,6 +136,9 @@ export async function rollOneToken(token: BulkToken, ctx: BulkRollContext): Prom
     // numbered siblings stay distinguishable (sanitized inside the notation
     // builder, same as single rolls).
     const monsterName = token.name || token.monster._displayName || token.monster.name;
+    // Dice+ prints "<rollAs> · <player>". Same rule as single rolls so the
+    // sequential popups and the history entries name the same creature.
+    const rollAs = rollAsName(token.name, token.monster._displayName, token.monster.name);
 
     if (ctx.engine === "basic") {
         const result = rollInitiativeBasic(token.monster, undefined, undefined, ctx.advantage);
@@ -199,6 +203,7 @@ export async function rollOneToken(token: BulkToken, ctx: BulkRollContext): Prom
                 showResults: true,
                 timestamp: ts,
                 source: EXTENSION_ID,
+                ...(rollAs ? { rollAs } : {}),
             },
             { destination: "ALL" }
         );
