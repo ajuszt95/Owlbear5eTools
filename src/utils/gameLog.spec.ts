@@ -1,21 +1,32 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import OBR from "@owlbear-rodeo/sdk";
 import {
     buildGameLogPayload,
     buildRollFromBasicResult,
     buildRollFromDicePlusResult,
     isExpiredPending,
+    probeGameLog,
+    reportGameLogDrop,
+    resetGameLogDropReports,
     resolveActionLabel,
     rollKindFor,
     rollTypeForSegment,
     sendGameLogRoll,
+    GAMELOG_PING_CHANNEL,
+    GAMELOG_PONG_CHANNEL,
+    type GameLogDropReason,
     type GameLogIntent,
     type GameLogRoll,
 } from "./gameLog";
 import type { RollResult } from "./diceRoller";
 
 vi.mock("@owlbear-rodeo/sdk", () => ({
-    default: { broadcast: { sendMessage: vi.fn().mockResolvedValue(undefined) } },
+    default: {
+        broadcast: {
+            sendMessage: vi.fn().mockResolvedValue(undefined),
+            onMessage: vi.fn().mockReturnValue(() => { /* no listener */ }),
+        },
+    },
 }));
 
 const intent = (over: Partial<GameLogIntent> = {}): GameLogIntent => ({
@@ -219,5 +230,135 @@ describe("resolveActionLabel", () => {
     it("falls back to Roll when nothing is available", () => {
         expect(resolveActionLabel(undefined)).toBe("Roll");
         expect(resolveActionLabel("", "")).toBe("Roll");
+    });
+});
+
+describe("probeGameLog", () => {
+    type Listener = (event: unknown) => void;
+    const onMessageMock = OBR.broadcast.onMessage as unknown as ReturnType<typeof vi.fn>;
+    const sendMock = OBR.broadcast.sendMessage as unknown as ReturnType<typeof vi.fn>;
+
+    beforeEach(() => {
+        onMessageMock.mockReset();
+        sendMock.mockClear();
+    });
+
+    it("pings the documented channel and resolves with the pong answer", async () => {
+        let listener: Listener | undefined;
+        onMessageMock.mockImplementation((_channel: string, cb: Listener) => {
+            listener = cb;
+            return () => { /* unsubscribed */ };
+        });
+
+        const pending = probeGameLog(50);
+        expect(onMessageMock).toHaveBeenCalledWith(GAMELOG_PONG_CHANNEL, expect.any(Function));
+        expect(sendMock).toHaveBeenCalledWith(GAMELOG_PING_CHANNEL, {}, { destination: "LOCAL" });
+
+        listener?.({ data: { v: 1, enabled: true, relay: false } });
+        await expect(pending).resolves.toEqual({ v: 1, enabled: true, relay: false });
+    });
+
+    it("accepts an unwrapped pong payload", async () => {
+        let listener: Listener | undefined;
+        onMessageMock.mockImplementation((_channel: string, cb: Listener) => {
+            listener = cb;
+            return () => { /* unsubscribed */ };
+        });
+
+        const pending = probeGameLog(50);
+        listener?.({ v: 1, enabled: false, relay: true });
+        await expect(pending).resolves.toEqual({ v: 1, enabled: false, relay: true });
+    });
+
+    it("resolves null when nothing answers", async () => {
+        onMessageMock.mockReturnValue(() => { /* no listener */ });
+        await expect(probeGameLog(10)).resolves.toBeNull();
+    });
+
+    it("resolves null when subscribing throws, e.g. outside a room", async () => {
+        onMessageMock.mockImplementation(() => { throw new Error("no room"); });
+        await expect(probeGameLog(10)).resolves.toBeNull();
+    });
+
+    it("treats a missing enabled or relay flag as false", async () => {
+        let listener: Listener | undefined;
+        onMessageMock.mockImplementation((_channel: string, cb: Listener) => {
+            listener = cb;
+            return () => { /* unsubscribed */ };
+        });
+
+        const pending = probeGameLog(50);
+        listener?.({ data: {} });
+        await expect(pending).resolves.toEqual({ v: undefined, enabled: false, relay: false });
+    });
+
+    it("unsubscribes once the answer arrives", async () => {
+        const off = vi.fn();
+        let listener: Listener | undefined;
+        onMessageMock.mockImplementation((_channel: string, cb: Listener) => {
+            listener = cb;
+            return off;
+        });
+
+        const pending = probeGameLog(50);
+        listener?.({ data: { enabled: true, relay: true } });
+        await pending;
+        expect(off).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe("reportGameLogDrop", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => { /* quiet tests */ });
+
+    beforeEach(() => {
+        resetGameLogDropReports();
+        warn.mockClear();
+    });
+
+    afterEach(() => {
+        resetGameLogDropReports();
+    });
+
+    it("warns once per reason and action, so a repeated click stays quiet", () => {
+        reportGameLogDrop("no-dice", "Longsword");
+        reportGameLogDrop("no-dice", "Longsword");
+        reportGameLogDrop("no-dice", "Scimitar");
+        expect(warn).toHaveBeenCalledTimes(2);
+        expect(warn.mock.calls[0][0]).toContain("no-dice");
+        expect(warn.mock.calls[0][0]).toContain("Longsword");
+    });
+
+    it("names the reason without an action when there is none", () => {
+        reportGameLogDrop("send-failed");
+        expect(warn.mock.calls[0][0]).toContain("send-failed");
+        expect(warn.mock.calls[0][0]).not.toContain('for "');
+    });
+});
+
+describe("buildGameLogPayload drop reasons", () => {
+    const entity = { id: "token-1", type: "monster" as const, name: "Goblin" };
+    const roll = buildRollFromBasicResult(
+        { total: 21, diceRolls: [{ sides: 20, rolls: [17] }], modifier: 4, isNat1: false, isNat20: false, keptRolls: [17], advantage: "normal", variant: "DEFAULT", formattedText: "" },
+        intent(),
+    );
+
+    it("reports an empty roll list", () => {
+        const drops: GameLogDropReason[] = [];
+        buildGameLogPayload({ rollId: "r", entity, intent: intent(), rolls: [], onDrop: (r) => drops.push(r) });
+        expect(drops).toEqual(["empty"]);
+    });
+
+    it("reports an oversized message", () => {
+        const drops: GameLogDropReason[] = [];
+        const big: GameLogRoll = { ...roll, dice: [{ faces: 6, count: 4000, results: Array.from({ length: 4000 }, () => ({ value: 3, active: true })) }] };
+        buildGameLogPayload({ rollId: "r", entity, intent: intent(), rolls: [big], onDrop: (r) => drops.push(r) });
+        expect(drops).toEqual(["too-large"]);
+    });
+
+    it("stays quiet when a payload is built", () => {
+        const drops: GameLogDropReason[] = [];
+        const payload = buildGameLogPayload({ rollId: "r", entity, intent: intent(), rolls: [roll], onDrop: (r) => drops.push(r) });
+        expect(payload).not.toBeNull();
+        expect(drops).toEqual([]);
     });
 });

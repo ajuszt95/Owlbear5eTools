@@ -49,6 +49,30 @@ export interface GameLogIntent {
     hidden: boolean;
 }
 
+/**
+ * What Gamelog answers on its pong channel. `enabled` is the GM switch that
+ * gates rolls from other extensions (PRO plus Settings -> Integrations ->
+ * Other Owlbear extensions); `relay` means a GM connected to D&D Beyond is in
+ * the room, without whom public rolls are dropped.
+ */
+export interface GameLogStatus {
+    v?: number;
+    enabled: boolean;
+    relay: boolean;
+}
+
+/**
+ * Why a roll never became a card. Gamelog drops malformed or oversized
+ * messages without answering, so the reason has to be reported locally.
+ */
+export type GameLogDropReason =
+    | "empty"
+    | "too-large"
+    | "no-dice"
+    | "no-entity"
+    | "no-relay"
+    | "send-failed";
+
 export interface DicePlusResult {
     totalValue?: number;
     groups?: Array<{
@@ -212,8 +236,108 @@ function flatModifier(formula: string): number {
 }
 
 export const GAMELOG_CHANNEL = "com.ddbgamelog/api/roll";
+export const GAMELOG_PING_CHANNEL = "com.ddbgamelog/api/ping";
+export const GAMELOG_PONG_CHANNEL = "com.ddbgamelog/api/pong";
 export const GAMELOG_VIA = "5e Tools";
 export const GAMELOG_MAX_BYTES = 15000;
+export const GAMELOG_PROBE_TIMEOUT_MS = 1000;
+
+/** Set to "1" in devtools to see every drop, not just the first of its kind. */
+export const GAMELOG_DEBUG_KEY = "5etools-gamelog-debug";
+
+const reportedDrops = new Set<string>();
+
+export function isGameLogDebugEnabled(): boolean {
+    try {
+        return localStorage.getItem(GAMELOG_DEBUG_KEY) === "1";
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Records a roll that will not reach the game log. Warnings are deduplicated
+ * per reason and action so a repeated click cannot flood the console; the
+ * debug key turns the dedupe off. Silent by design under normal play.
+ */
+export function reportGameLogDrop(
+    reason: GameLogDropReason,
+    action?: string,
+): void {
+    const key = `${reason}|${action ?? ""}`;
+    const debug = isGameLogDebugEnabled();
+    if (!debug && reportedDrops.has(key)) return;
+    reportedDrops.add(key);
+    const where = action ? ` for "${action}"` : "";
+    console.warn(`[GameLog] roll not mirrored${where}: ${reason}`);
+}
+
+/** Test seam: forget which drops have already been reported. */
+export function resetGameLogDropReports(): void {
+    reportedDrops.clear();
+}
+
+/**
+ * Asks Gamelog whether it will accept rolls from this extension. Answers with
+ * `{ enabled, relay }` when it is installed and speaking the documented API,
+ * or `null` when nothing replies inside the timeout. Never throws and never
+ * gates a roll: an absent extension is the normal case.
+ */
+export function probeGameLog(
+    timeoutMs = GAMELOG_PROBE_TIMEOUT_MS,
+): Promise<GameLogStatus | null> {
+    return new Promise((resolve) => {
+        let settled = false;
+        let unsubscribe: (() => void) | undefined;
+
+        const finish = (status: GameLogStatus | null) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            try {
+                unsubscribe?.();
+            } catch {
+                /* the listener is already gone */
+            }
+            resolve(status);
+        };
+
+        // Declared after finish so it can cancel itself; finish only ever runs
+        // from this timer or from the pong listener, both after this line.
+        const timer: ReturnType<typeof setTimeout> = setTimeout(() => finish(null), timeoutMs);
+
+        try {
+            unsubscribe = OBR.broadcast.onMessage(
+                GAMELOG_PONG_CHANNEL,
+                (event: unknown) => {
+                    const wrapper = event as { data?: unknown } | undefined;
+                    const body = (wrapper?.data ?? event) as
+                        | Partial<GameLogStatus>
+                        | undefined;
+                    if (!body || typeof body !== "object") return;
+                    finish({
+                        v: body.v,
+                        enabled: body.enabled === true,
+                        relay: body.relay === true,
+                    });
+                },
+            );
+        } catch {
+            finish(null);
+            return;
+        }
+
+        try {
+            void OBR.broadcast
+                .sendMessage(GAMELOG_PING_CHANNEL, {}, { destination: "LOCAL" })
+                .catch(() => {
+                    /* not installed; the timeout answers null */
+                });
+        } catch {
+            /* not installed; the timeout answers null */
+        }
+    });
+}
 
 export interface GameLogPayload {
     v: 1;
@@ -230,8 +354,12 @@ export function buildGameLogPayload(args: {
     entity: GameLogEntity;
     intent: GameLogIntent;
     rolls: GameLogRoll[];
+    onDrop?: (reason: GameLogDropReason) => void;
 }): GameLogPayload | null {
-    if (args.rolls.length === 0) return null;
+    if (args.rolls.length === 0) {
+        args.onDrop?.("empty");
+        return null;
+    }
 
     const payload: GameLogPayload = {
         v: 1,
@@ -255,7 +383,10 @@ export function buildGameLogPayload(args: {
     }
 
     const bytes = new TextEncoder().encode(JSON.stringify(payload)).length;
-    if (bytes > GAMELOG_MAX_BYTES) return null;
+    if (bytes > GAMELOG_MAX_BYTES) {
+        args.onDrop?.("too-large");
+        return null;
+    }
 
     return payload;
 }

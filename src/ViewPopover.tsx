@@ -11,11 +11,14 @@ import {
     buildRollFromBasicResult,
     buildRollFromDicePlusResult,
     isExpiredPending,
+    probeGameLog,
+    reportGameLogDrop,
     resolveActionLabel,
     sendGameLogRoll,
     type DicePlusResult,
     type GameLogEntity,
     type GameLogIntent,
+    type GameLogStatus,
 } from "./utils/gameLog";
 import { APP_VERSION } from "./version";
 
@@ -676,6 +679,10 @@ export default function ViewPopover() {
     const [avatarUrl, setAvatarUrl] = useState<string | undefined>(undefined);
     const pendingRollsRef = useRef<Map<string, { intent: GameLogIntent; at: number }>>(new Map());
     const entityRef = useRef<GameLogEntity | null>(null);
+    // Gamelog's answer to our ping; null until it replies (or never, when it is
+    // not installed). Only used to explain dropped rolls, never to gate them.
+    const gameLogStatusRef = useRef<GameLogStatus | null>(null);
+    const gameLogWarnedRef = useRef(false);
 
     useEffect(() => {
         if (!tokenId || !monster) return;
@@ -685,6 +692,15 @@ export default function ViewPopover() {
             ...(avatarUrl ? { avatarUrl } : {}),
         };
     }, [tokenId, monster, tokenName, avatarUrl]);
+
+    // A public roll needs a GM in the room connected to D&D Beyond; without one
+    // Gamelog drops it. Checked against the probe answer, so a missing Gamelog
+    // (status null) stays quiet.
+    const noteRelay = (intent: GameLogIntent) => {
+        if (intent.hidden) return;
+        const status = gameLogStatusRef.current;
+        if (status && !status.relay) reportGameLogDrop("no-relay", intent.action);
+    };
     const resetAdvantage = () => {
         setRollAdvantage("normal");
         localStorage.setItem("5etools-roll-adv", "normal");
@@ -727,6 +743,25 @@ export default function ViewPopover() {
 
                     setMonster(monsterMetadata);
 
+                    // --- Gamelog availability (diagnostics only) ---
+                    // Documents: https://iamwarhead.github.io/ddb-game-log-for-obr/extension-api.html
+                    // Gamelog drops rolls from other extensions without answering,
+                    // so ask once whether it would take them at all.
+                    void probeGameLog().then((status) => {
+                        gameLogStatusRef.current = status;
+                        if (!status) return;
+                        console.log("[GameLog] probe:", status);
+                        if (status.enabled || gameLogWarnedRef.current) return;
+                        gameLogWarnedRef.current = true;
+                        console.warn(
+                            "[GameLog] DDB Game Log is not accepting rolls from other extensions: it needs Gamelog PRO and Settings -> Integrations -> Other Owlbear extensions switched on. Rolls still work here.",
+                        );
+                        OBR.notification.show(
+                            "DDB Game Log is not logging these rolls yet. It needs Gamelog PRO and Settings → Integrations → Other Owlbear extensions switched on.",
+                            "WARNING",
+                        ).catch(() => { /* a missing notification must not break the popover */ });
+                    });
+
                     // --- Dice handshake ---
                     const requestId = Math.random().toString(36).substring(7);
                     console.log(`[DiceHandshake] Initializing...`);
@@ -761,9 +796,26 @@ export default function ViewPopover() {
                             try {
                                 const roll = buildRollFromDicePlusResult((payload?.result ?? payload) as DicePlusResult, pending.intent);
                                 const entity = entityRef.current;
-                                if (roll && entity) {
-                                    const out = buildGameLogPayload({ rollId: rid, entity, intent: pending.intent, rolls: [roll] });
-                                    if (out) void sendGameLogRoll(out);
+                                if (!roll) {
+                                    // Dice+ answered with no usable dice group, e.g. a
+                                    // flat-value roll that never produced dice.
+                                    reportGameLogDrop("no-dice", pending.intent.action);
+                                } else if (!entity) {
+                                    reportGameLogDrop("no-entity", pending.intent.action);
+                                } else {
+                                    noteRelay(pending.intent);
+                                    const out = buildGameLogPayload({
+                                        rollId: rid,
+                                        entity,
+                                        intent: pending.intent,
+                                        rolls: [roll],
+                                        onDrop: (reason) => reportGameLogDrop(reason, pending.intent.action),
+                                    });
+                                    if (out) {
+                                        void sendGameLogRoll(out).then((sent) => {
+                                            if (!sent) reportGameLogDrop("send-failed", pending.intent.action);
+                                        });
+                                    }
                                 }
                             } catch (err) {
                                 console.error("[GameLog] Failed to translate Dice+ result:", err);
@@ -1116,10 +1168,23 @@ export default function ViewPopover() {
     const gameLogApi: GameLogApi = {
         logBasic: (rollId, result, intent) => {
             const entity = entityRef.current;
-            if (!entity) return;
+            if (!entity) {
+                reportGameLogDrop("no-entity", intent.action);
+                return;
+            }
             const roll = buildRollFromBasicResult(result, intent);
-            const payload = buildGameLogPayload({ rollId, entity, intent, rolls: [roll] });
-            if (payload) void sendGameLogRoll(payload);
+            const payload = buildGameLogPayload({
+                rollId,
+                entity,
+                intent,
+                rolls: [roll],
+                onDrop: (reason) => reportGameLogDrop(reason, intent.action),
+            });
+            if (!payload) return;
+            noteRelay(intent);
+            void sendGameLogRoll(payload).then((sent) => {
+                if (!sent) reportGameLogDrop("send-failed", intent.action);
+            });
         },
         registerPending: (rollId, intent) => {
             pendingRollsRef.current.set(rollId, { intent, at: Date.now() });
