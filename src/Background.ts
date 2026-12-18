@@ -227,6 +227,13 @@ export function initBackground() {
                     // open while the GM selects target tokens on the map
                     // (click-away would close the popover mid-selection).
                     const viewportWidth = await OBR.viewport.getWidth();
+                    // TEMP calibration debug — remove once MARGIN/RIGHT_CLEARANCE
+                    // are finalized. Reports the numbers needed to deduce
+                    // anchorPosition's coordinate space and the menu width.
+                    void OBR.notification.show(
+                        `DBG vw=${viewportWidth} win=${window.innerWidth}x${window.innerHeight} anchorLeft=${viewportWidth - MARGIN - RIGHT_CLEARANCE}`,
+                        "INFO",
+                    );
                     await OBR.popover.open({
                         id: `${EXTENSION_ID}/view-popover`,
                         url: `${import.meta.env.BASE_URL}#/view?id=${tokenId}`,

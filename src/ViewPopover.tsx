@@ -865,6 +865,13 @@ export default function ViewPopover() {
         }
     };
 
+    // The popover opens with disableClickAway (so map clicks can select target
+    // tokens without closing it), and OBR's popover frame has no close button of
+    // its own — this ✕ is the way out.
+    const handleClose = () => {
+        void OBR.popover.close(`${EXTENSION_ID}/view-popover`);
+    };
+
     const handleRollInitiative = async () => {
         if (!tokenId || !monster || isInitiativeRolling) return;
         if (rollEngine === 'dice-plus' && isRolling) return;
@@ -1177,9 +1184,18 @@ export default function ViewPopover() {
                         </a>
                     ) : (monster._displayName || monster.name)}
                 </h2>
-                <button onClick={handleRemove} style={{ padding: "4px 8px", fontSize: "11px", background: "#800", color: "white", border: "none", borderRadius: "4px", cursor: "pointer" }}>
-                    Remove
-                </button>
+                <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
+                    <button onClick={handleRemove} style={{ padding: "4px 8px", fontSize: "11px", background: "#800", color: "white", border: "none", borderRadius: "4px", cursor: "pointer" }}>
+                        Remove
+                    </button>
+                    <button
+                        onClick={handleClose}
+                        title="Close stat block"
+                        style={{ padding: "4px 8px", fontSize: "13px", lineHeight: 1, background: "transparent", color: "#58180D", border: "1px solid #58180D", borderRadius: "4px", cursor: "pointer", fontWeight: "bold" }}
+                    >
+                        ✕
+                    </button>
+                </div>
             </div>
 
             {/* Type line */}
