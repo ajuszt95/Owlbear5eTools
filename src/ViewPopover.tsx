@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef } from "react";
 import OBR from "@owlbear-rodeo/sdk";
-import { METADATA_KEY, BUBBLES_METADATA_KEY, EXTENSION_ID, INITIATIVE_METADATA_KEY } from "./Background";
+import { METADATA_KEY, BUBBLES_METADATA_KEY, EXTENSION_ID, INITIATIVE_METADATA_KEY, POPOVER_CLEARANCE_KEY } from "./Background";
 import { render5etoolsText, render5etoolsPlainText, ABILITY_FULL_NAME, type RenderSegment, type SaveAbility } from "./utils/renderer";
 import { applyAdvantageNotation, critFormula, evaluateRoll, keptD20FromDicePlus, type Advantage } from "./utils/diceRoller";
 import { rollAsName } from "./utils/dicePlus";
@@ -865,6 +865,20 @@ export default function ViewPopover() {
         }
     };
 
+    // TEMP placement calibration: the popover's right-menu clearance, tuned live
+    // via localStorage (shared with the background script, which reads it when
+    // opening the popover). Remove once the constant is finalized.
+    const [calClearance, setCalClearance] = useState(() => {
+        const raw = localStorage.getItem(POPOVER_CLEARANCE_KEY);
+        const stored = raw === null ? NaN : Number(raw);
+        return Number.isFinite(stored) && stored >= 0 ? stored : 64;
+    });
+    const setCalibration = (v: number) => {
+        const clamped = Math.max(0, Math.round(v));
+        localStorage.setItem(POPOVER_CLEARANCE_KEY, String(clamped));
+        setCalClearance(clamped);
+    };
+
     // The popover opens with disableClickAway (so map clicks can select target
     // tokens without closing it), and OBR's popover frame has no close button of
     // its own — this ✕ is the way out.
@@ -1190,8 +1204,9 @@ export default function ViewPopover() {
                     </button>
                     <button
                         onClick={handleClose}
+                        onMouseUp={(e) => e.currentTarget.blur()}
                         title="Close stat block"
-                        style={{ padding: "4px 8px", fontSize: "13px", lineHeight: 1, background: "transparent", color: "#58180D", border: "1px solid #58180D", borderRadius: "4px", cursor: "pointer", fontWeight: "bold" }}
+                        style={{ padding: "4px 9px", fontSize: "13px", lineHeight: 1, background: "#58180D", color: "#fff", border: "none", borderRadius: "4px", cursor: "pointer", fontWeight: "bold" }}
                     >
                         ✕
                     </button>
@@ -1201,6 +1216,21 @@ export default function ViewPopover() {
             {/* Type line */}
             <div style={{ fontStyle: "italic", fontSize: "14px", marginBottom: "8px" }}>
                 {displaySize} {typeText}{alignText ? `, ${alignText}` : ""}
+            </div>
+
+            {/* TEMP placement calibration — remove once the clearance is final */}
+            <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap", marginBottom: "8px", padding: "4px 6px", background: "#fff3cd", border: "1px solid #e0a800", borderRadius: "4px", fontSize: "11px" }}>
+                <span>Menu clearance: <strong>{calClearance}px</strong></span>
+                {[-10, -1, 1, 10].map((d) => (
+                    <button
+                        key={d}
+                        onClick={() => setCalibration(calClearance + d)}
+                        style={{ padding: "2px 6px", fontSize: "11px", cursor: "pointer", border: "1px solid #e0a800", background: "#fff", borderRadius: "3px" }}
+                    >
+                        {d > 0 ? `+${d}` : d}
+                    </button>
+                ))}
+                <span style={{ color: "#666" }}>→ ✕ close &amp; reopen to apply</span>
             </div>
 
             {/* Roll initiative — writes to the official Initiative Tracker metadata */}

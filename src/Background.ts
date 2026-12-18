@@ -37,9 +37,12 @@ const BUFFER_TTL_MS = 60_000;
 // right-side menu. anchorPosition's coordinate space is undocumented, so these
 // constants are calibrated in the live client (see the group-roll design spec).
 // Calibration finding: viewport.getWidth() spans the full window width — the
-// right menu OVERLAYS the scene — so RIGHT_CLEARANCE must cover the menu width.
+// right menu OVERLAYS the scene — so the clearance must cover the menu width.
+// The live value is read from localStorage (tunable via the TEMP calibration
+// bar in the stat block); RIGHT_CLEARANCE is only the fallback default.
+export const POPOVER_CLEARANCE_KEY = "5etools-popover-clearance";
 const MARGIN = 8;
-const RIGHT_CLEARANCE = 360;
+const RIGHT_CLEARANCE = 64;
 
 type LooseRecord = Record<string, unknown>;
 
@@ -229,11 +232,14 @@ export function initBackground() {
                     // open while the GM selects target tokens on the map
                     // (click-away would close the popover mid-selection).
                     const viewportWidth = await OBR.viewport.getWidth();
-                    // TEMP calibration debug — remove once MARGIN/RIGHT_CLEARANCE
-                    // are finalized. screen.* shares the top window's monitor;
-                    // the background iframe itself is 1x1 so window.* is useless.
+                    const rawClearance = localStorage.getItem(POPOVER_CLEARANCE_KEY);
+                    const storedClearance = rawClearance === null ? NaN : Number(rawClearance);
+                    const clearance = Number.isFinite(storedClearance) && storedClearance >= 0
+                        ? storedClearance
+                        : RIGHT_CLEARANCE;
+                    // TEMP calibration debug — remove once the clearance is finalized.
                     void OBR.notification.show(
-                        `DBG vw=${viewportWidth} screen=${screen.width}x${screen.height} anchorLeft=${viewportWidth - MARGIN - RIGHT_CLEARANCE} clearance=${RIGHT_CLEARANCE}`,
+                        `DBG vw=${viewportWidth} screen=${screen.width}x${screen.height} anchorLeft=${viewportWidth - MARGIN - clearance} clearance=${clearance}`,
                         "INFO",
                     );
                     await OBR.popover.open({
@@ -243,7 +249,7 @@ export function initBackground() {
                         width: 350,
                         disableClickAway: true,
                         anchorReference: "POSITION",
-                        anchorPosition: { left: viewportWidth - MARGIN - RIGHT_CLEARANCE, top: MARGIN },
+                        anchorPosition: { left: viewportWidth - MARGIN - clearance, top: MARGIN },
                         anchorOrigin: { horizontal: "RIGHT", vertical: "TOP" },
                         transformOrigin: { horizontal: "RIGHT", vertical: "TOP" },
                     });
