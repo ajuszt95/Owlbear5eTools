@@ -335,15 +335,15 @@ export async function sendGroupRollRequest(request: GroupRollRequest): Promise<b
  */
 export function pingGamelog(timeoutMs = 1000): Promise<GamelogPong | null> {
     return new Promise((resolve) => {
-        let off: (() => void) | undefined;
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const finish = (pong: GamelogPong | null) => {
-            if (timer !== undefined) clearTimeout(timer);
-            off?.();
+        // Hoisted so the timer, the pong handler and the send failure can all
+        // settle the promise; every call happens after the consts below initialize.
+        function finish(pong: GamelogPong | null) {
+            clearTimeout(timer);
+            off();
             resolve(pong);
-        };
-        timer = setTimeout(() => finish(null), timeoutMs);
-        off = OBR.broadcast.onMessage(GAMELOG_PONG_CHANNEL, (event) => {
+        }
+        const timer = setTimeout(() => finish(null), timeoutMs);
+        const off = OBR.broadcast.onMessage(GAMELOG_PONG_CHANNEL, (event) => {
             const wrapper = event as { data?: unknown } | undefined;
             finish((wrapper?.data ?? event) as GamelogPong);
         });
