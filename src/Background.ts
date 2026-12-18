@@ -43,6 +43,7 @@ const BUFFER_TTL_MS = 60_000;
 export const POPOVER_CLEARANCE_KEY = "5etools-popover-clearance";
 const MARGIN = 8;
 const RIGHT_CLEARANCE = 64;
+const VIEW_POPOVER_WIDTH = 350;
 
 type LooseRecord = Record<string, unknown>;
 
@@ -237,19 +238,23 @@ export function initBackground() {
                     const clearance = Number.isFinite(storedClearance) && storedClearance >= 0
                         ? storedClearance
                         : RIGHT_CLEARANCE;
+                    // Clamp so the popover never extends past the left edge on
+                    // narrow windows; there it may overlap the menu instead —
+                    // unavoidable when window < popover + menu, and the lesser evil.
+                    const anchorLeft = Math.max(VIEW_POPOVER_WIDTH, viewportWidth - MARGIN - clearance);
                     // TEMP calibration debug — remove once the clearance is finalized.
                     void OBR.notification.show(
-                        `DBG vw=${viewportWidth} screen=${screen.width}x${screen.height} anchorLeft=${viewportWidth - MARGIN - clearance} clearance=${clearance}`,
+                        `DBG vw=${viewportWidth} screen=${screen.width}x${screen.height} anchorLeft=${anchorLeft} clearance=${clearance}`,
                         "INFO",
                     );
                     await OBR.popover.open({
                         id: `${EXTENSION_ID}/view-popover`,
                         url: `${import.meta.env.BASE_URL}#/view?id=${tokenId}`,
                         height: 600,
-                        width: 350,
+                        width: VIEW_POPOVER_WIDTH,
                         disableClickAway: true,
                         anchorReference: "POSITION",
-                        anchorPosition: { left: viewportWidth - MARGIN - clearance, top: MARGIN },
+                        anchorPosition: { left: anchorLeft, top: MARGIN },
                         anchorOrigin: { horizontal: "RIGHT", vertical: "TOP" },
                         transformOrigin: { horizontal: "RIGHT", vertical: "TOP" },
                     });
