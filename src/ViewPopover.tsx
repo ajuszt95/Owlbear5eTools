@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef } from "react";
 import OBR from "@owlbear-rodeo/sdk";
-import { METADATA_KEY, BUBBLES_METADATA_KEY, EXTENSION_ID, INITIATIVE_METADATA_KEY, POPOVER_CLEARANCE_KEY } from "./Background";
+import { METADATA_KEY, BUBBLES_METADATA_KEY, EXTENSION_ID, INITIATIVE_METADATA_KEY, POPOVER_CLEARANCE_KEY, DEFAULT_POPOVER_CLEARANCE } from "./Background";
 import { render5etoolsText, render5etoolsPlainText, ABILITY_FULL_NAME, type RenderSegment, type SaveAbility } from "./utils/renderer";
 import { applyAdvantageNotation, critFormula, evaluateRoll, keptD20FromDicePlus, type Advantage } from "./utils/diceRoller";
 import { rollAsName } from "./utils/dicePlus";
@@ -865,14 +865,16 @@ export default function ViewPopover() {
         }
     };
 
-    // TEMP placement calibration: the popover's right-menu clearance, tuned live
-    // via localStorage (shared with the background script, which reads it when
-    // opening the popover). Remove once the constant is finalized.
+    // Popover position tuning: the right-menu clearance is not queryable via the
+    // OBR SDK, so it is stored in localStorage (read by the background script when
+    // opening the popover) and adjustable from the control at the bottom of this
+    // stat block. DEFAULT_POPOVER_CLEARANCE is the fallback when unset.
     const [calClearance, setCalClearance] = useState(() => {
         const raw = localStorage.getItem(POPOVER_CLEARANCE_KEY);
         const stored = raw === null ? NaN : Number(raw);
-        return Number.isFinite(stored) && stored >= 0 ? stored : 64;
+        return Number.isFinite(stored) && stored >= 0 ? stored : DEFAULT_POPOVER_CLEARANCE;
     });
+    const [showCalibration, setShowCalibration] = useState(false);
     const setCalibration = (v: number) => {
         const clamped = Math.max(0, Math.round(v));
         localStorage.setItem(POPOVER_CLEARANCE_KEY, String(clamped));
@@ -1218,21 +1220,6 @@ export default function ViewPopover() {
                 {displaySize} {typeText}{alignText ? `, ${alignText}` : ""}
             </div>
 
-            {/* TEMP placement calibration — remove once the clearance is final */}
-            <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap", marginBottom: "8px", padding: "4px 6px", background: "#fff3cd", border: "1px solid #e0a800", borderRadius: "4px", fontSize: "11px" }}>
-                <span>Menu clearance: <strong>{calClearance}px</strong></span>
-                {[-10, -1, 1, 10].map((d) => (
-                    <button
-                        key={d}
-                        onClick={() => setCalibration(calClearance + d)}
-                        style={{ padding: "2px 6px", fontSize: "11px", cursor: "pointer", border: "1px solid #e0a800", background: "#fff", borderRadius: "3px" }}
-                    >
-                        {d > 0 ? `+${d}` : d}
-                    </button>
-                ))}
-                <span style={{ color: "#666" }}>→ ✕ close &amp; reopen to apply</span>
-            </div>
-
             {/* Roll initiative — writes to the official Initiative Tracker metadata */}
             <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px" }}>
                 <button
@@ -1474,6 +1461,32 @@ export default function ViewPopover() {
                         {critArmed ? "💥 Crit ×2" : "Crit off"}
                     </button>
                 </div>
+            </div>
+
+            {/* Popover position tuning — the right-menu width is not queryable via
+                the OBR SDK, so users can re-tune the clearance on their machine */}
+            <div style={{ marginTop: "16px" }}>
+                <button
+                    onClick={() => setShowCalibration((v) => !v)}
+                    style={{ background: "none", border: "none", color: "#58180D", textDecoration: "underline", cursor: "pointer", fontSize: "10px", padding: 0 }}
+                >
+                    {showCalibration ? "Hide popover position tuning" : "Adjust popover position"}
+                </button>
+                {showCalibration && (
+                    <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap", marginTop: "6px", padding: "4px 6px", background: "#fff3cd", border: "1px solid #e0a800", borderRadius: "4px", fontSize: "11px" }}>
+                        <span>Menu clearance: <strong>{calClearance}px</strong></span>
+                        {[-10, -1, 1, 10].map((d) => (
+                            <button
+                                key={d}
+                                onClick={() => setCalibration(calClearance + d)}
+                                style={{ padding: "2px 6px", fontSize: "11px", cursor: "pointer", border: "1px solid #e0a800", background: "#fff", borderRadius: "3px" }}
+                            >
+                                {d > 0 ? `+${d}` : d}
+                            </button>
+                        ))}
+                        <span style={{ color: "#666" }}>→ ✕ close &amp; reopen to apply</span>
+                    </div>
+                )}
             </div>
 
             {/* Footer / Debug */}

@@ -34,15 +34,15 @@ const PENDING_TTL_MS = 120_000;
 const BUFFER_TTL_MS = 60_000;
 
 // Stat-block popover placement: parked in the top-right corner, clear of OBR's
-// right-side menu. anchorPosition's coordinate space is undocumented, so these
-// constants are calibrated in the live client (see the group-roll design spec).
-// Calibration finding: viewport.getWidth() spans the full window width — the
-// right menu OVERLAYS the scene — so the clearance must cover the menu width.
-// The live value is read from localStorage (tunable via the TEMP calibration
-// bar in the stat block); RIGHT_CLEARANCE is only the fallback default.
+// right-side menu. anchorPosition's coordinate space is undocumented; calibration
+// finding: viewport.getWidth() spans the full window width — the right menu
+// OVERLAYS the scene — so the clearance must cover the menu width. The menu width
+// is not queryable via the SDK, so the live value is read from localStorage
+// (tunable via the "Adjust popover position" control at the bottom of the stat
+// block); DEFAULT_POPOVER_CLEARANCE is the fallback, calibrated on a 1920px window.
 export const POPOVER_CLEARANCE_KEY = "5etools-popover-clearance";
+export const DEFAULT_POPOVER_CLEARANCE = 66;
 const MARGIN = 8;
-const RIGHT_CLEARANCE = 64;
 const VIEW_POPOVER_WIDTH = 350;
 
 type LooseRecord = Record<string, unknown>;
@@ -237,16 +237,11 @@ export function initBackground() {
                     const storedClearance = rawClearance === null ? NaN : Number(rawClearance);
                     const clearance = Number.isFinite(storedClearance) && storedClearance >= 0
                         ? storedClearance
-                        : RIGHT_CLEARANCE;
+                        : DEFAULT_POPOVER_CLEARANCE;
                     // Clamp so the popover never extends past the left edge on
                     // narrow windows; there it may overlap the menu instead —
                     // unavoidable when window < popover + menu, and the lesser evil.
                     const anchorLeft = Math.max(VIEW_POPOVER_WIDTH, viewportWidth - MARGIN - clearance);
-                    // TEMP calibration debug — remove once the clearance is finalized.
-                    void OBR.notification.show(
-                        `DBG vw=${viewportWidth} screen=${screen.width}x${screen.height} anchorLeft=${anchorLeft} clearance=${clearance}`,
-                        "INFO",
-                    );
                     await OBR.popover.open({
                         id: `${EXTENSION_ID}/view-popover`,
                         url: `${import.meta.env.BASE_URL}#/view?id=${tokenId}`,
