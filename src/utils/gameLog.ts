@@ -1,7 +1,7 @@
 import OBR from "@owlbear-rodeo/sdk";
 import type { Advantage, RollResult } from "./diceRoller";
 import { render5etoolsPlainText } from "./renderer";
-import type { RollKind } from "./renderer";
+import type { RollKind, SaveAbility } from "./renderer";
 
 export type GameLogRollType =
     | "check"
@@ -277,4 +277,102 @@ export async function sendGameLogRoll(payload: GameLogPayload): Promise<boolean>
     } catch {
         return false;
     }
+}
+
+export const GAMELOG_REQUEST_CHANNEL = "com.ddbgamelog/api/request";
+export const GAMELOG_PING_CHANNEL = "com.ddbgamelog/api/ping";
+export const GAMELOG_PONG_CHANNEL = "com.ddbgamelog/api/pong";
+
+export interface GamelogPong {
+    v: number;
+    enabled: boolean;
+    relay: boolean;
+    /** Absent on Gamelog versions before 1.5.0. */
+    request?: boolean;
+}
+
+export interface GroupRollRequest {
+    v: 1;
+    subject: string;
+    dc: number;
+    targets?: string[];
+}
+
+/**
+ * Builds a v1 group-roll request for a saving throw. Returns null when the DC
+ * is not a whole number from 1 to 40 (Gamelog drops such requests silently).
+ * An empty or absent target list is omitted so Gamelog asks the whole party.
+ */
+export function buildGroupRollRequest(args: {
+    ability: SaveAbility;
+    dc: number;
+    targets?: string[];
+}): GroupRollRequest | null {
+    const { ability, dc, targets } = args;
+    if (!Number.isInteger(dc) || dc < 1 || dc > 40) return null;
+    const request: GroupRollRequest = { v: 1, subject: `save:${ability}`, dc };
+    if (targets && targets.length > 0) {
+        request.targets = targets.slice(0, 50);
+    }
+    return request;
+}
+
+export async function sendGroupRollRequest(request: GroupRollRequest): Promise<boolean> {
+    try {
+        await OBR.broadcast.sendMessage(GAMELOG_REQUEST_CHANNEL, request, {
+            destination: "LOCAL",
+        });
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Pings Gamelog to learn whether this browser could open a group roll right
+ * now. Resolves the pong, or null when nobody answers within timeoutMs
+ * (Gamelog not installed) or the broadcast itself fails.
+ */
+export function pingGamelog(timeoutMs = 1000): Promise<GamelogPong | null> {
+    return new Promise((resolve) => {
+        let off: (() => void) | undefined;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const finish = (pong: GamelogPong | null) => {
+            if (timer !== undefined) clearTimeout(timer);
+            off?.();
+            resolve(pong);
+        };
+        timer = setTimeout(() => finish(null), timeoutMs);
+        off = OBR.broadcast.onMessage(GAMELOG_PONG_CHANNEL, (event) => {
+            const wrapper = event as { data?: unknown } | undefined;
+            finish((wrapper?.data ?? event) as GamelogPong);
+        });
+        void OBR.broadcast
+            .sendMessage(GAMELOG_PING_CHANNEL, {}, { destination: "LOCAL" })
+            .catch(() => finish(null));
+    });
+}
+
+/**
+ * Why a group-roll request would not open right now, or null when it would.
+ * Checked in order of specificity: not installed, switch/PRO, relay, version,
+ * party panel.
+ */
+export function groupRollUnavailableReason(pong: GamelogPong | null): string | null {
+    if (pong === null) {
+        return "DDB Gamelog did not answer. Is it installed in this browser?";
+    }
+    if (!pong.enabled) {
+        return "DDB Gamelog can't take requests: 'Other Owlbear extensions' is off, or the relaying GM's membership does not include PRO.";
+    }
+    if (!pong.relay) {
+        return "DDB Gamelog can't take requests: no relaying GM is in the room.";
+    }
+    if (pong.request === undefined) {
+        return "DDB Gamelog can't take requests: installed version is older than 1.5.0.";
+    }
+    if (!pong.request) {
+        return "DDB Gamelog can't take requests: the party panel is off or has no characters.";
+    }
+    return null;
 }

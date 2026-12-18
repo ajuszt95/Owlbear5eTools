@@ -2,20 +2,25 @@ import { describe, expect, it, vi } from "vitest";
 import OBR from "@owlbear-rodeo/sdk";
 import {
     buildGameLogPayload,
+    buildGroupRollRequest,
     buildRollFromBasicResult,
     buildRollFromDicePlusResult,
+    groupRollUnavailableReason,
     isExpiredPending,
+    pingGamelog,
     resolveActionLabel,
     rollKindFor,
     rollTypeForSegment,
     sendGameLogRoll,
+    sendGroupRollRequest,
     type GameLogIntent,
     type GameLogRoll,
+    type GroupRollRequest,
 } from "./gameLog";
 import type { RollResult } from "./diceRoller";
 
 vi.mock("@owlbear-rodeo/sdk", () => ({
-    default: { broadcast: { sendMessage: vi.fn().mockResolvedValue(undefined) } },
+    default: { broadcast: { sendMessage: vi.fn().mockResolvedValue(undefined), onMessage: vi.fn() } },
 }));
 
 const intent = (over: Partial<GameLogIntent> = {}): GameLogIntent => ({
@@ -219,5 +224,116 @@ describe("resolveActionLabel", () => {
     it("falls back to Roll when nothing is available", () => {
         expect(resolveActionLabel(undefined)).toBe("Roll");
         expect(resolveActionLabel("", "")).toBe("Roll");
+    });
+});
+
+describe("buildGroupRollRequest", () => {
+    it("builds a v1 save request with targets", () => {
+        expect(buildGroupRollRequest({ ability: "dex", dc: 18, targets: ["a", "b"] })).toEqual({
+            v: 1, subject: "save:dex", dc: 18, targets: ["a", "b"],
+        });
+    });
+
+    it("omits the targets key when the list is empty or absent", () => {
+        expect(buildGroupRollRequest({ ability: "dex", dc: 18, targets: [] })).toEqual({
+            v: 1, subject: "save:dex", dc: 18,
+        });
+        expect(buildGroupRollRequest({ ability: "wis", dc: 12 })).toEqual({
+            v: 1, subject: "save:wis", dc: 12,
+        });
+    });
+
+    it("caps targets at 50", () => {
+        const req = buildGroupRollRequest({ ability: "dex", dc: 18, targets: Array(60).fill("t") });
+        expect(req?.targets).toHaveLength(50);
+    });
+
+    it("rejects DCs outside 1-40 or non-integers", () => {
+        expect(buildGroupRollRequest({ ability: "dex", dc: 0 })).toBeNull();
+        expect(buildGroupRollRequest({ ability: "dex", dc: 41 })).toBeNull();
+        expect(buildGroupRollRequest({ ability: "dex", dc: 18.5 })).toBeNull();
+    });
+});
+
+describe("groupRollUnavailableReason", () => {
+    it("reports a missing Gamelog when the ping goes unanswered", () => {
+        expect(groupRollUnavailableReason(null)).toBe(
+            "DDB Gamelog did not answer. Is it installed in this browser?",
+        );
+    });
+
+    it("reports the integrations switch or PRO membership", () => {
+        expect(groupRollUnavailableReason({ v: 1, enabled: false, relay: true, request: false })).toBe(
+            "DDB Gamelog can't take requests: 'Other Owlbear extensions' is off, or the relaying GM's membership does not include PRO.",
+        );
+    });
+
+    it("reports a missing relaying GM", () => {
+        expect(groupRollUnavailableReason({ v: 1, enabled: true, relay: false, request: false })).toBe(
+            "DDB Gamelog can't take requests: no relaying GM is in the room.",
+        );
+    });
+
+    it("reports a Gamelog older than 1.5.0 when the request key is absent", () => {
+        expect(groupRollUnavailableReason({ v: 1, enabled: true, relay: true })).toBe(
+            "DDB Gamelog can't take requests: installed version is older than 1.5.0.",
+        );
+    });
+
+    it("reports an unavailable party panel", () => {
+        expect(groupRollUnavailableReason({ v: 1, enabled: true, relay: true, request: false })).toBe(
+            "DDB Gamelog can't take requests: the party panel is off or has no characters.",
+        );
+    });
+
+    it("returns null when a request would open", () => {
+        expect(groupRollUnavailableReason({ v: 1, enabled: true, relay: true, request: true })).toBeNull();
+    });
+});
+
+describe("sendGroupRollRequest", () => {
+    it("broadcasts to the local request channel", async () => {
+        const req: GroupRollRequest = { v: 1, subject: "save:dex", dc: 18, targets: ["a"] };
+        await sendGroupRollRequest(req);
+        expect(OBR.broadcast.sendMessage).toHaveBeenCalledWith(
+            "com.ddbgamelog/api/request", req, { destination: "LOCAL" },
+        );
+    });
+
+    it("swallows broadcast failures", async () => {
+        (OBR.broadcast.sendMessage as unknown as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("down"));
+        await expect(sendGroupRollRequest({ v: 1, subject: "save:dex", dc: 18 })).resolves.toBe(false);
+    });
+});
+
+describe("pingGamelog", () => {
+    const onMessageMock = () => OBR.broadcast.onMessage as unknown as ReturnType<typeof vi.fn>;
+    const sendMock = () => OBR.broadcast.sendMessage as unknown as ReturnType<typeof vi.fn>;
+
+    it("resolves the pong when Gamelog answers", async () => {
+        let handler: ((event: unknown) => void) | undefined;
+        onMessageMock().mockImplementationOnce((_channel: string, cb: (event: unknown) => void) => {
+            handler = cb;
+            return () => {};
+        });
+        sendMock().mockImplementationOnce(async () => {
+            handler?.({ data: { v: 1, enabled: true, relay: true, request: true } });
+        });
+
+        const pong = await pingGamelog();
+        expect(pong).toEqual({ v: 1, enabled: true, relay: true, request: true });
+        expect(sendMock()).toHaveBeenCalledWith("com.ddbgamelog/api/ping", {}, { destination: "LOCAL" });
+    });
+
+    it("resolves null when nobody answers within the timeout", async () => {
+        vi.useFakeTimers();
+        try {
+            onMessageMock().mockImplementationOnce(() => () => {});
+            const promise = pingGamelog(1000);
+            await vi.advanceTimersByTimeAsync(1000);
+            await expect(promise).resolves.toBeNull();
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });
