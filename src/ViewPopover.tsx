@@ -1,18 +1,22 @@
 import { useEffect, useState, useRef } from "react";
 import OBR from "@owlbear-rodeo/sdk";
-import { METADATA_KEY, BUBBLES_METADATA_KEY, EXTENSION_ID, INITIATIVE_METADATA_KEY } from "./Background";
-import { render5etoolsText, render5etoolsPlainText, type RenderSegment } from "./utils/renderer";
+import { METADATA_KEY, BUBBLES_METADATA_KEY, EXTENSION_ID, INITIATIVE_METADATA_KEY, POPOVER_CLEARANCE_KEY, DEFAULT_POPOVER_CLEARANCE } from "./Background";
+import { render5etoolsText, render5etoolsPlainText, ABILITY_FULL_NAME, type RenderSegment, type SaveAbility } from "./utils/renderer";
 import { applyAdvantageNotation, critFormula, evaluateRoll, keptD20FromDicePlus, type Advantage } from "./utils/diceRoller";
 import { rollAsName } from "./utils/dicePlus";
 import { dexModifier, initiativeNotation, initiativeTiebreakTotal, rollInitiativeBasic, writeInitiative } from "./initiative";
 import { useGameLog, GameLogContext, type GameLogApi } from "./utils/gameLogContext";
 import {
     buildGameLogPayload,
+    buildGroupRollRequest,
     buildRollFromBasicResult,
     buildRollFromDicePlusResult,
+    groupRollUnavailableReason,
     isExpiredPending,
+    pingGamelog,
     resolveActionLabel,
     sendGameLogRoll,
+    sendGroupRollRequest,
     type DicePlusResult,
     type GameLogEntity,
     type GameLogIntent,
@@ -224,15 +228,58 @@ const RollButton = ({ segment, active, rollTarget, rollEngine, isRolling, setIsR
     // markup (spell names arrive as `{@spell fire bolt|PHB}`), else the button's label.
     const actionLabel = resolveActionLabel(action, segment.label);
 
+    // Set when this DC display is a saving throw forced on others (annotated by
+    // the renderer); clicking asks the party to roll instead of rolling a d20.
+    const save = segment.save;
+
+    const handleSaveDcClick = async (save: { ability: SaveAbility; dc: number }) => {
+        try {
+            const role = await OBR.player.getRole();
+            if (role !== "GM") {
+                await OBR.notification.show("Only the GM can ask the party to roll.", "WARNING");
+                return;
+            }
+            const reason = groupRollUnavailableReason(await pingGamelog());
+            if (reason) {
+                await OBR.notification.show(reason, "WARNING");
+                return;
+            }
+            const targets = (await OBR.player.getSelection()) ?? [];
+            const req = buildGroupRollRequest({ ability: save.ability, dc: save.dc, targets });
+            if (!req) {
+                await OBR.notification.show(`DC must be a whole number from 1 to 40 (got ${save.dc}).`, "ERROR");
+                return;
+            }
+            const ok = await sendGroupRollRequest(req);
+            if (ok) {
+                await OBR.notification.show(`Asked the party to roll ${ABILITY_FULL_NAME[save.ability]} save (DC ${save.dc}).`, "SUCCESS");
+            } else {
+                await OBR.notification.show("Failed to send the request to DDB Gamelog.", "ERROR");
+            }
+        } catch (err) {
+            console.error("[RollButton] Group roll request failed:", err);
+            const message = err instanceof Error ? err.message : String(err);
+            await OBR.notification.show(`Failed to ask the party to roll: ${message}`, "ERROR").catch(() => { /* noop */ });
+        }
+    };
+
     const handleRoll = async () => {
         console.log("[RollButton] Clicked! Active:", active, "Engine:", rollEngine, "Rolling:", isRolling);
-        if (!active) return;
-        if (rollEngine === 'dice-plus' && isRolling) return;
+        if (!active && !save) return;
 
         // 500 ms per-button cooldown.
         const now = Date.now();
         if (now - lastRollTime.current < 500) return;
         lastRollTime.current = now;
+
+        // Save-DC requests never touch the dice engine, so they stay clickable
+        // while a Dice+ roll is in flight (plan Task 3 designer call).
+        if (save) {
+            await handleSaveDcClick(save);
+            return;
+        }
+
+        if (rollEngine === 'dice-plus' && isRolling) return;
 
         const isDamage = segment.kind === 'damage';
         // Captured once: the crit flag is cleared during the roll, so reading it
@@ -344,9 +391,9 @@ const RollButton = ({ segment, active, rollTarget, rollEngine, isRolling, setIsR
         }
     };
 
-    if (!active) return <span>{segment.content}</span>;
+    if (!active && !save) return <span>{segment.content}</span>;
 
-    const isButtonBlocked = rollEngine === 'dice-plus' && isRolling;
+    const isButtonBlocked = !save && rollEngine === 'dice-plus' && isRolling;
     const isDamageButton = segment.kind === 'damage';
     const critPreview = isDamageButton && rollControls.critArmed ? critFormula(segment.formula) : segment.formula;
     const isCritActive = isDamageButton && rollControls.critArmed && critPreview !== segment.formula;
@@ -354,7 +401,7 @@ const RollButton = ({ segment, active, rollTarget, rollEngine, isRolling, setIsR
     return (
         <span
             onClick={handleRoll}
-            title={isButtonBlocked ? "Roll in progress…" : isCritActive ? `Crit! Click to roll ${critPreview} (doubled from ${segment.formula})` : `Click to roll ${segment.formula}`}
+            title={save ? `Ask party to roll ${ABILITY_FULL_NAME[save.ability]} save (DC ${save.dc})` : isButtonBlocked ? "Roll in progress…" : isCritActive ? `Crit! Click to roll ${critPreview} (doubled from ${segment.formula})` : `Click to roll ${segment.formula}`}
             style={{
                 color: isCritActive ? "#b41414" : "#58180D",
                 textDecoration: "underline dotted",
@@ -647,6 +694,24 @@ const SectionHeader = ({ title }: { title: string }) => (
     </h3>
 );
 
+// OBR popover frames have no native close button and the popover opens with
+// disableClickAway (so map clicks can select targets) — every render state,
+// including error and loading, needs its own way out.
+const closeViewPopover = () => {
+    void OBR.popover.close(`${EXTENSION_ID}/view-popover`);
+};
+
+const CloseButton = () => (
+    <button
+        onClick={closeViewPopover}
+        onMouseUp={(e) => e.currentTarget.blur()}
+        title="Close stat block"
+        style={{ padding: "4px 9px", fontSize: "13px", lineHeight: 1, background: "#58180D", color: "#fff", border: "none", borderRadius: "4px", cursor: "pointer", fontWeight: "bold", flexShrink: 0 }}
+    >
+        ✕
+    </button>
+);
+
 // ────────────────────────────────────────────────────────────────────────────
 // Main Component
 // ────────────────────────────────────────────────────────────────────────────
@@ -825,6 +890,22 @@ export default function ViewPopover() {
         } catch (err: any) {
             setError(`Failed to remove: ${err.message}`);
         }
+    };
+
+    // Popover position tuning: the right-menu clearance is not queryable via the
+    // OBR SDK, so it is stored in localStorage (read by the background script when
+    // opening the popover) and adjustable from the control at the bottom of this
+    // stat block. DEFAULT_POPOVER_CLEARANCE is the fallback when unset.
+    const [calClearance, setCalClearance] = useState(() => {
+        const raw = localStorage.getItem(POPOVER_CLEARANCE_KEY);
+        const stored = raw === null ? NaN : Number(raw);
+        return Number.isFinite(stored) && stored >= 0 ? stored : DEFAULT_POPOVER_CLEARANCE;
+    });
+    const [showCalibration, setShowCalibration] = useState(false);
+    const setCalibration = (v: number) => {
+        const clamped = Math.max(0, Math.round(v));
+        localStorage.setItem(POPOVER_CLEARANCE_KEY, String(clamped));
+        setCalClearance(clamped);
     };
 
     const handleRollInitiative = async () => {
@@ -1021,15 +1102,19 @@ export default function ViewPopover() {
 
     if (error) {
         return (
-            <div style={{ padding: "16px", color: "#800", background: "#fee", border: "1px solid #fcc", borderRadius: "8px" }}>
-                <strong>Error:</strong> {error}
+            <div style={{ padding: "16px", color: "#800", background: "#fee", border: "1px solid #fcc", borderRadius: "8px", display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "8px" }}>
+                <span><strong>Error:</strong> {error}</span>
+                <CloseButton />
             </div>
         );
     }
 
     if (!monster) {
         return (
-            <div>Loading (v{APP_VERSION})...</div>
+            <div style={{ padding: "16px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+                <span>Loading (v{APP_VERSION})...</span>
+                <CloseButton />
+            </div>
         );
     }
 
@@ -1139,9 +1224,12 @@ export default function ViewPopover() {
                         </a>
                     ) : (monster._displayName || monster.name)}
                 </h2>
-                <button onClick={handleRemove} style={{ padding: "4px 8px", fontSize: "11px", background: "#800", color: "white", border: "none", borderRadius: "4px", cursor: "pointer" }}>
-                    Remove
-                </button>
+                <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
+                    <button onClick={handleRemove} style={{ padding: "4px 8px", fontSize: "11px", background: "#800", color: "white", border: "none", borderRadius: "4px", cursor: "pointer" }}>
+                        Remove
+                    </button>
+                    <CloseButton />
+                </div>
             </div>
 
             {/* Type line */}
@@ -1390,6 +1478,32 @@ export default function ViewPopover() {
                         {critArmed ? "💥 Crit ×2" : "Crit off"}
                     </button>
                 </div>
+            </div>
+
+            {/* Popover position tuning — the right-menu width is not queryable via
+                the OBR SDK, so users can re-tune the clearance on their machine */}
+            <div style={{ marginTop: "16px" }}>
+                <button
+                    onClick={() => setShowCalibration((v) => !v)}
+                    style={{ background: "none", border: "none", color: "#58180D", textDecoration: "underline", cursor: "pointer", fontSize: "10px", padding: 0 }}
+                >
+                    {showCalibration ? "Hide popover position tuning" : "Adjust popover position"}
+                </button>
+                {showCalibration && (
+                    <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap", marginTop: "6px", padding: "4px 6px", background: "#fff3cd", border: "1px solid #e0a800", borderRadius: "4px", fontSize: "11px" }}>
+                        <span>Menu clearance: <strong>{calClearance}px</strong></span>
+                        {[-10, -1, 1, 10].map((d) => (
+                            <button
+                                key={d}
+                                onClick={() => setCalibration(calClearance + d)}
+                                style={{ padding: "2px 6px", fontSize: "11px", cursor: "pointer", border: "1px solid #e0a800", background: "#fff", borderRadius: "3px" }}
+                            >
+                                {d > 0 ? `+${d}` : d}
+                            </button>
+                        ))}
+                        <span style={{ color: "#666" }}>→ ✕ close &amp; reopen to apply</span>
+                    </div>
+                )}
             </div>
 
             {/* Footer / Debug */}

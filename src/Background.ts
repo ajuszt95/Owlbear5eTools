@@ -33,6 +33,18 @@ const SAFETY_NET_GRACE_MS = 4_000;
 const PENDING_TTL_MS = 120_000;
 const BUFFER_TTL_MS = 60_000;
 
+// Stat-block popover placement: parked in the top-right corner, clear of OBR's
+// right-side menu. anchorPosition's coordinate space is undocumented; calibration
+// finding: viewport.getWidth() spans the full window width — the right menu
+// OVERLAYS the scene — so the clearance must cover the menu width. The menu width
+// is not queryable via the SDK, so the live value is read from localStorage
+// (tunable via the "Adjust popover position" control at the bottom of the stat
+// block); DEFAULT_POPOVER_CLEARANCE is the fallback, calibrated on a 1920px window.
+export const POPOVER_CLEARANCE_KEY = "5etools-popover-clearance";
+export const DEFAULT_POPOVER_CLEARANCE = 66;
+const MARGIN = 8;
+const VIEW_POPOVER_WIDTH = 350;
+
 type LooseRecord = Record<string, unknown>;
 
 interface SafetyNetPending {
@@ -212,18 +224,50 @@ export function initBackground() {
                     },
                 },
             ],
-            onClick(context) {
-                const tokenId = context.items[0].id;
-                const hasMonster = context.items[0].metadata[METADATA_KEY];
+            async onClick(context) {
+                try {
+                    const tokenId = context.items[0].id;
+                    const hasMonster = context.items[0].metadata[METADATA_KEY];
 
-                OBR.popover.open({
-                    id: hasMonster ? `${EXTENSION_ID}/view-popover` : `${EXTENSION_ID}/import-popover`,
-                    url: hasMonster
-                        ? `${import.meta.env.BASE_URL}#/view?id=${tokenId}`
-                        : `${import.meta.env.BASE_URL}#/import?id=${tokenId}`,
-                    height: hasMonster ? 600 : 300,
-                    width: 350,
-                });
+                    if (hasMonster) {
+                        // Top-right corner, clear of the right-side menu, and kept
+                        // open while the GM selects target tokens on the map
+                        // (click-away would close the popover mid-selection).
+                        const viewportWidth = await OBR.viewport.getWidth();
+                        const rawClearance = localStorage.getItem(POPOVER_CLEARANCE_KEY);
+                        const storedClearance = rawClearance === null ? NaN : Number(rawClearance);
+                        const clearance = Number.isFinite(storedClearance) && storedClearance >= 0
+                            ? storedClearance
+                            : DEFAULT_POPOVER_CLEARANCE;
+                        // Clamp so the popover never extends past the left edge on
+                        // narrow windows; there it may overlap the menu instead —
+                        // unavoidable when window < popover + menu, and the lesser evil.
+                        const anchorLeft = Math.max(VIEW_POPOVER_WIDTH, viewportWidth - MARGIN - clearance);
+                        await OBR.popover.open({
+                            id: `${EXTENSION_ID}/view-popover`,
+                            url: `${import.meta.env.BASE_URL}#/view?id=${tokenId}`,
+                            height: 600,
+                            width: VIEW_POPOVER_WIDTH,
+                            disableClickAway: true,
+                            anchorReference: "POSITION",
+                            anchorPosition: { left: anchorLeft, top: MARGIN },
+                            anchorOrigin: { horizontal: "RIGHT", vertical: "TOP" },
+                            transformOrigin: { horizontal: "RIGHT", vertical: "TOP" },
+                        });
+                        return;
+                    }
+
+                    await OBR.popover.open({
+                        id: `${EXTENSION_ID}/import-popover`,
+                        url: `${import.meta.env.BASE_URL}#/import?id=${tokenId}`,
+                        height: 300,
+                        width: 350,
+                    });
+                } catch (err) {
+                    console.error("[Background] Failed to open popover:", err);
+                    const message = err instanceof Error ? err.message : String(err);
+                    await OBR.notification.show(`Failed to open the stat block: ${message}`, "ERROR").catch(() => { /* noop */ });
+                }
             },
         });
 

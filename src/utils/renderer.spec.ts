@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { render5etoolsText, render5etoolsPlainText } from './renderer';
+import { render5etoolsText, render5etoolsPlainText, type RenderSegment } from './renderer';
 
 describe('renderer.ts - render5eToolsText', () => {
     describe('basic text segments', () => {
@@ -183,5 +183,63 @@ describe('renderer.ts - render5eToolsPlainText', () => {
         const statBlock = 'Attack: {@atk mw}, {@hit +14}, {@damage 4d6}';
         const plainText = render5etoolsPlainText(statBlock);
         expect(plainText).toBe('Attack: Melee Weapon Attack:, +14, 4d6');
+    });
+});
+
+describe('renderer.ts - save DC annotation', () => {
+    const findDcRoll = (text: string) =>
+        render5etoolsText(text).find(s => s.type === 'roll' && s.kind === 'dc') as
+            | (Extract<RenderSegment, { type: 'roll' }> & { save?: { ability: string; dc: number } })
+            | undefined;
+
+    it('annotates the 2024 format (save text before the DC)', () => {
+        const roll = findDcRoll('{@actSave dex} {@dc 18}, each creature in a 60-foot-long, 5-foot-wide line.');
+        expect(roll?.save).toEqual({ ability: 'dex', dc: 18 });
+    });
+
+    it('annotates the 2014 format (save text after the DC)', () => {
+        const roll = findDcRoll('Each creature in that line must make a {@dc 18} Dexterity saving throw, taking 54 damage.');
+        expect(roll?.save).toEqual({ ability: 'dex', dc: 18 });
+    });
+
+    it('annotates the older {@sav} format', () => {
+        const roll = findDcRoll('{@sav str} {@dc 13}');
+        expect(roll?.save).toEqual({ ability: 'str', dc: 13 });
+    });
+
+    it('leaves non-save DCs unannotated', () => {
+        expect(findDcRoll('Make a {@dc 15} Strength check.')?.save).toBeUndefined();
+        expect(findDcRoll('DC: {@dc 14}')?.save).toBeUndefined();
+    });
+
+    it('leaves non-numeric DCs unannotated', () => {
+        expect(findDcRoll('{@actSave dex} {@dc X}')?.save).toBeUndefined();
+    });
+
+    it('maps ability names to codes', () => {
+        expect(findDcRoll('{@actSave wis} {@dc 12}')?.save).toEqual({ ability: 'wis', dc: 12 });
+        expect(findDcRoll('{@dc 20} Charisma saving throw')?.save).toEqual({ ability: 'cha', dc: 20 });
+        expect(findDcRoll('{@actSave con} {@dc 15}')?.save).toEqual({ ability: 'con', dc: 15 });
+        expect(findDcRoll('{@dc 11} Intelligence saving throw')?.save).toEqual({ ability: 'int', dc: 11 });
+    });
+
+    it('annotates plural "Saving Throws:" headers (real XMM data: Paralysis Gas)', () => {
+        const roll = findDcRoll('Constitution Saving Throws: {@dc 11}, each creature in a 30-foot Cone.');
+        expect(roll?.save).toEqual({ ability: 'con', dc: 11 });
+    });
+
+    it('leaves multi-ability saves unannotated (real MM data: bulette, target\'s choice — no single subject exists)', () => {
+        const roll = findDcRoll('Each of those creatures must succeed on a {@dc 16} Strength or Dexterity saving throw (target\'s choice) or be knocked prone.');
+        expect(roll?.save).toBeUndefined();
+    });
+
+    it('leaves parenthetical self-saves unannotated (real XMM data: zombie Undead Fortitude)', () => {
+        const roll = findDcRoll('If damage reduces the zombie to 0 Hit Points, it makes a Constitution saving throw ({@dc 5} plus the damage taken) unless the damage is Radiant.');
+        expect(roll?.save).toBeUndefined();
+    });
+
+    it('annotates non-integer DCs so the request builder rejects them with an error notice', () => {
+        const roll = findDcRoll('{@actSave dex} {@dc 18.5}');
+        expect(roll?.save).toEqual({ ability: 'dex', dc: 18.5 });
     });
 });
