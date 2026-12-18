@@ -1,18 +1,22 @@
 import { useEffect, useState, useRef } from "react";
 import OBR from "@owlbear-rodeo/sdk";
 import { METADATA_KEY, BUBBLES_METADATA_KEY, EXTENSION_ID, INITIATIVE_METADATA_KEY } from "./Background";
-import { render5etoolsText, render5etoolsPlainText, type RenderSegment } from "./utils/renderer";
+import { render5etoolsText, render5etoolsPlainText, ABILITY_FULL_NAME, type RenderSegment, type SaveAbility } from "./utils/renderer";
 import { applyAdvantageNotation, critFormula, evaluateRoll, keptD20FromDicePlus, type Advantage } from "./utils/diceRoller";
 import { rollAsName } from "./utils/dicePlus";
 import { dexModifier, initiativeNotation, initiativeTiebreakTotal, rollInitiativeBasic, writeInitiative } from "./initiative";
 import { useGameLog, GameLogContext, type GameLogApi } from "./utils/gameLogContext";
 import {
     buildGameLogPayload,
+    buildGroupRollRequest,
     buildRollFromBasicResult,
     buildRollFromDicePlusResult,
+    groupRollUnavailableReason,
     isExpiredPending,
+    pingGamelog,
     resolveActionLabel,
     sendGameLogRoll,
+    sendGroupRollRequest,
     type DicePlusResult,
     type GameLogEntity,
     type GameLogIntent,
@@ -224,15 +228,49 @@ const RollButton = ({ segment, active, rollTarget, rollEngine, isRolling, setIsR
     // markup (spell names arrive as `{@spell fire bolt|PHB}`), else the button's label.
     const actionLabel = resolveActionLabel(action, segment.label);
 
+    // Set when this DC display is a saving throw forced on others (annotated by
+    // the renderer); clicking asks the party to roll instead of rolling a d20.
+    const save = segment.save;
+
+    const handleSaveDcClick = async (save: { ability: SaveAbility; dc: number }) => {
+        const role = await OBR.player.getRole();
+        if (role !== "GM") {
+            await OBR.notification.show("Only the GM can ask the party to roll.", "WARNING");
+            return;
+        }
+        const reason = groupRollUnavailableReason(await pingGamelog());
+        if (reason) {
+            await OBR.notification.show(reason, "WARNING");
+            return;
+        }
+        const targets = (await OBR.player.getSelection()) ?? [];
+        const req = buildGroupRollRequest({ ability: save.ability, dc: save.dc, targets });
+        if (!req) {
+            await OBR.notification.show(`DC must be a whole number from 1 to 40 (got ${save.dc}).`, "ERROR");
+            return;
+        }
+        const ok = await sendGroupRollRequest(req);
+        if (ok) {
+            await OBR.notification.show(`Asked the party to roll ${ABILITY_FULL_NAME[save.ability]} save (DC ${save.dc}).`, "SUCCESS");
+        } else {
+            await OBR.notification.show("Failed to send the request to DDB Gamelog.", "ERROR");
+        }
+    };
+
     const handleRoll = async () => {
         console.log("[RollButton] Clicked! Active:", active, "Engine:", rollEngine, "Rolling:", isRolling);
-        if (!active) return;
+        if (!active && !save) return;
         if (rollEngine === 'dice-plus' && isRolling) return;
 
         // 500 ms per-button cooldown.
         const now = Date.now();
         if (now - lastRollTime.current < 500) return;
         lastRollTime.current = now;
+
+        if (save) {
+            await handleSaveDcClick(save);
+            return;
+        }
 
         const isDamage = segment.kind === 'damage';
         // Captured once: the crit flag is cleared during the roll, so reading it
@@ -344,7 +382,7 @@ const RollButton = ({ segment, active, rollTarget, rollEngine, isRolling, setIsR
         }
     };
 
-    if (!active) return <span>{segment.content}</span>;
+    if (!active && !save) return <span>{segment.content}</span>;
 
     const isButtonBlocked = rollEngine === 'dice-plus' && isRolling;
     const isDamageButton = segment.kind === 'damage';
@@ -354,7 +392,7 @@ const RollButton = ({ segment, active, rollTarget, rollEngine, isRolling, setIsR
     return (
         <span
             onClick={handleRoll}
-            title={isButtonBlocked ? "Roll in progress…" : isCritActive ? `Crit! Click to roll ${critPreview} (doubled from ${segment.formula})` : `Click to roll ${segment.formula}`}
+            title={save ? `Ask party to roll ${ABILITY_FULL_NAME[save.ability]} save (DC ${save.dc})` : isButtonBlocked ? "Roll in progress…" : isCritActive ? `Crit! Click to roll ${critPreview} (doubled from ${segment.formula})` : `Click to roll ${segment.formula}`}
             style={{
                 color: isCritActive ? "#b41414" : "#58180D",
                 textDecoration: "underline dotted",
