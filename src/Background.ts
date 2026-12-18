@@ -225,43 +225,49 @@ export function initBackground() {
                 },
             ],
             async onClick(context) {
-                const tokenId = context.items[0].id;
-                const hasMonster = context.items[0].metadata[METADATA_KEY];
+                try {
+                    const tokenId = context.items[0].id;
+                    const hasMonster = context.items[0].metadata[METADATA_KEY];
 
-                if (hasMonster) {
-                    // Top-right corner, clear of the right-side menu, and kept
-                    // open while the GM selects target tokens on the map
-                    // (click-away would close the popover mid-selection).
-                    const viewportWidth = await OBR.viewport.getWidth();
-                    const rawClearance = localStorage.getItem(POPOVER_CLEARANCE_KEY);
-                    const storedClearance = rawClearance === null ? NaN : Number(rawClearance);
-                    const clearance = Number.isFinite(storedClearance) && storedClearance >= 0
-                        ? storedClearance
-                        : DEFAULT_POPOVER_CLEARANCE;
-                    // Clamp so the popover never extends past the left edge on
-                    // narrow windows; there it may overlap the menu instead —
-                    // unavoidable when window < popover + menu, and the lesser evil.
-                    const anchorLeft = Math.max(VIEW_POPOVER_WIDTH, viewportWidth - MARGIN - clearance);
+                    if (hasMonster) {
+                        // Top-right corner, clear of the right-side menu, and kept
+                        // open while the GM selects target tokens on the map
+                        // (click-away would close the popover mid-selection).
+                        const viewportWidth = await OBR.viewport.getWidth();
+                        const rawClearance = localStorage.getItem(POPOVER_CLEARANCE_KEY);
+                        const storedClearance = rawClearance === null ? NaN : Number(rawClearance);
+                        const clearance = Number.isFinite(storedClearance) && storedClearance >= 0
+                            ? storedClearance
+                            : DEFAULT_POPOVER_CLEARANCE;
+                        // Clamp so the popover never extends past the left edge on
+                        // narrow windows; there it may overlap the menu instead —
+                        // unavoidable when window < popover + menu, and the lesser evil.
+                        const anchorLeft = Math.max(VIEW_POPOVER_WIDTH, viewportWidth - MARGIN - clearance);
+                        await OBR.popover.open({
+                            id: `${EXTENSION_ID}/view-popover`,
+                            url: `${import.meta.env.BASE_URL}#/view?id=${tokenId}`,
+                            height: 600,
+                            width: VIEW_POPOVER_WIDTH,
+                            disableClickAway: true,
+                            anchorReference: "POSITION",
+                            anchorPosition: { left: anchorLeft, top: MARGIN },
+                            anchorOrigin: { horizontal: "RIGHT", vertical: "TOP" },
+                            transformOrigin: { horizontal: "RIGHT", vertical: "TOP" },
+                        });
+                        return;
+                    }
+
                     await OBR.popover.open({
-                        id: `${EXTENSION_ID}/view-popover`,
-                        url: `${import.meta.env.BASE_URL}#/view?id=${tokenId}`,
-                        height: 600,
-                        width: VIEW_POPOVER_WIDTH,
-                        disableClickAway: true,
-                        anchorReference: "POSITION",
-                        anchorPosition: { left: anchorLeft, top: MARGIN },
-                        anchorOrigin: { horizontal: "RIGHT", vertical: "TOP" },
-                        transformOrigin: { horizontal: "RIGHT", vertical: "TOP" },
+                        id: `${EXTENSION_ID}/import-popover`,
+                        url: `${import.meta.env.BASE_URL}#/import?id=${tokenId}`,
+                        height: 300,
+                        width: 350,
                     });
-                    return;
+                } catch (err) {
+                    console.error("[Background] Failed to open popover:", err);
+                    const message = err instanceof Error ? err.message : String(err);
+                    await OBR.notification.show(`Failed to open the stat block: ${message}`, "ERROR").catch(() => { /* noop */ });
                 }
-
-                OBR.popover.open({
-                    id: `${EXTENSION_ID}/import-popover`,
-                    url: `${import.meta.env.BASE_URL}#/import?id=${tokenId}`,
-                    height: 300,
-                    width: 350,
-                });
             },
         });
 

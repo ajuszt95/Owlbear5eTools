@@ -141,8 +141,8 @@ export function render5etoolsText(text: string): RenderSegment[] {
     }));
 }
 
-const SAVE_BEFORE_DC = /(strength|dexterity|constitution|intelligence|wisdom|charisma) saving throw:\s*dc\s*$/i;
-const SAVE_AFTER_DC = /^\s*[.,]?\s*(strength|dexterity|constitution|intelligence|wisdom|charisma)\s+saving throw\b/i;
+const SAVE_BEFORE_DC = /(strength|dexterity|constitution|intelligence|wisdom|charisma) saving throws?:\s*dc\s*$/i;
+const SAVE_AFTER_DC = /^\s*[.,]?\s*(strength|dexterity|constitution|intelligence|wisdom|charisma)\s+saving throws?\b/i;
 
 /**
  * Marks {@dc} roll segments that display a saving throw forced on others —
@@ -154,8 +154,12 @@ const SAVE_AFTER_DC = /^\s*[.,]?\s*(strength|dexterity|constitution|intelligence
 function annotateSaveDcs(segments: RenderSegment[]): RenderSegment[] {
     return segments.map((seg, i) => {
         if (seg.type !== "roll" || seg.kind !== "dc") return seg;
+        // Any finite number is annotated — the request builder validates the
+        // 1-40 integer domain and surfaces an error notice for bad homebrew DCs
+        // instead of silently rolling a meaningless d20. NaN (e.g. {@dc X} or
+        // variable DCs like "{@dc 5} plus the damage taken") stays unannotated.
         const dc = Number(seg.content);
-        if (!Number.isInteger(dc)) return seg;
+        if (!Number.isFinite(dc)) return seg;
 
         let before = "";
         for (let j = i - 1; j >= 0; j--) {

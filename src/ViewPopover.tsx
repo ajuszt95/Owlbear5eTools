@@ -233,44 +233,53 @@ const RollButton = ({ segment, active, rollTarget, rollEngine, isRolling, setIsR
     const save = segment.save;
 
     const handleSaveDcClick = async (save: { ability: SaveAbility; dc: number }) => {
-        const role = await OBR.player.getRole();
-        if (role !== "GM") {
-            await OBR.notification.show("Only the GM can ask the party to roll.", "WARNING");
-            return;
-        }
-        const reason = groupRollUnavailableReason(await pingGamelog());
-        if (reason) {
-            await OBR.notification.show(reason, "WARNING");
-            return;
-        }
-        const targets = (await OBR.player.getSelection()) ?? [];
-        const req = buildGroupRollRequest({ ability: save.ability, dc: save.dc, targets });
-        if (!req) {
-            await OBR.notification.show(`DC must be a whole number from 1 to 40 (got ${save.dc}).`, "ERROR");
-            return;
-        }
-        const ok = await sendGroupRollRequest(req);
-        if (ok) {
-            await OBR.notification.show(`Asked the party to roll ${ABILITY_FULL_NAME[save.ability]} save (DC ${save.dc}).`, "SUCCESS");
-        } else {
-            await OBR.notification.show("Failed to send the request to DDB Gamelog.", "ERROR");
+        try {
+            const role = await OBR.player.getRole();
+            if (role !== "GM") {
+                await OBR.notification.show("Only the GM can ask the party to roll.", "WARNING");
+                return;
+            }
+            const reason = groupRollUnavailableReason(await pingGamelog());
+            if (reason) {
+                await OBR.notification.show(reason, "WARNING");
+                return;
+            }
+            const targets = (await OBR.player.getSelection()) ?? [];
+            const req = buildGroupRollRequest({ ability: save.ability, dc: save.dc, targets });
+            if (!req) {
+                await OBR.notification.show(`DC must be a whole number from 1 to 40 (got ${save.dc}).`, "ERROR");
+                return;
+            }
+            const ok = await sendGroupRollRequest(req);
+            if (ok) {
+                await OBR.notification.show(`Asked the party to roll ${ABILITY_FULL_NAME[save.ability]} save (DC ${save.dc}).`, "SUCCESS");
+            } else {
+                await OBR.notification.show("Failed to send the request to DDB Gamelog.", "ERROR");
+            }
+        } catch (err) {
+            console.error("[RollButton] Group roll request failed:", err);
+            const message = err instanceof Error ? err.message : String(err);
+            await OBR.notification.show(`Failed to ask the party to roll: ${message}`, "ERROR").catch(() => { /* noop */ });
         }
     };
 
     const handleRoll = async () => {
         console.log("[RollButton] Clicked! Active:", active, "Engine:", rollEngine, "Rolling:", isRolling);
         if (!active && !save) return;
-        if (rollEngine === 'dice-plus' && isRolling) return;
 
         // 500 ms per-button cooldown.
         const now = Date.now();
         if (now - lastRollTime.current < 500) return;
         lastRollTime.current = now;
 
+        // Save-DC requests never touch the dice engine, so they stay clickable
+        // while a Dice+ roll is in flight (plan Task 3 designer call).
         if (save) {
             await handleSaveDcClick(save);
             return;
         }
+
+        if (rollEngine === 'dice-plus' && isRolling) return;
 
         const isDamage = segment.kind === 'damage';
         // Captured once: the crit flag is cleared during the roll, so reading it
@@ -384,7 +393,7 @@ const RollButton = ({ segment, active, rollTarget, rollEngine, isRolling, setIsR
 
     if (!active && !save) return <span>{segment.content}</span>;
 
-    const isButtonBlocked = rollEngine === 'dice-plus' && isRolling;
+    const isButtonBlocked = !save && rollEngine === 'dice-plus' && isRolling;
     const isDamageButton = segment.kind === 'damage';
     const critPreview = isDamageButton && rollControls.critArmed ? critFormula(segment.formula) : segment.formula;
     const isCritActive = isDamageButton && rollControls.critArmed && critPreview !== segment.formula;
@@ -685,6 +694,24 @@ const SectionHeader = ({ title }: { title: string }) => (
     </h3>
 );
 
+// OBR popover frames have no native close button and the popover opens with
+// disableClickAway (so map clicks can select targets) — every render state,
+// including error and loading, needs its own way out.
+const closeViewPopover = () => {
+    void OBR.popover.close(`${EXTENSION_ID}/view-popover`);
+};
+
+const CloseButton = () => (
+    <button
+        onClick={closeViewPopover}
+        onMouseUp={(e) => e.currentTarget.blur()}
+        title="Close stat block"
+        style={{ padding: "4px 9px", fontSize: "13px", lineHeight: 1, background: "#58180D", color: "#fff", border: "none", borderRadius: "4px", cursor: "pointer", fontWeight: "bold", flexShrink: 0 }}
+    >
+        ✕
+    </button>
+);
+
 // ────────────────────────────────────────────────────────────────────────────
 // Main Component
 // ────────────────────────────────────────────────────────────────────────────
@@ -881,13 +908,6 @@ export default function ViewPopover() {
         setCalClearance(clamped);
     };
 
-    // The popover opens with disableClickAway (so map clicks can select target
-    // tokens without closing it), and OBR's popover frame has no close button of
-    // its own — this ✕ is the way out.
-    const handleClose = () => {
-        void OBR.popover.close(`${EXTENSION_ID}/view-popover`);
-    };
-
     const handleRollInitiative = async () => {
         if (!tokenId || !monster || isInitiativeRolling) return;
         if (rollEngine === 'dice-plus' && isRolling) return;
@@ -1082,15 +1102,19 @@ export default function ViewPopover() {
 
     if (error) {
         return (
-            <div style={{ padding: "16px", color: "#800", background: "#fee", border: "1px solid #fcc", borderRadius: "8px" }}>
-                <strong>Error:</strong> {error}
+            <div style={{ padding: "16px", color: "#800", background: "#fee", border: "1px solid #fcc", borderRadius: "8px", display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "8px" }}>
+                <span><strong>Error:</strong> {error}</span>
+                <CloseButton />
             </div>
         );
     }
 
     if (!monster) {
         return (
-            <div>Loading (v{APP_VERSION})...</div>
+            <div style={{ padding: "16px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+                <span>Loading (v{APP_VERSION})...</span>
+                <CloseButton />
+            </div>
         );
     }
 
@@ -1204,14 +1228,7 @@ export default function ViewPopover() {
                     <button onClick={handleRemove} style={{ padding: "4px 8px", fontSize: "11px", background: "#800", color: "white", border: "none", borderRadius: "4px", cursor: "pointer" }}>
                         Remove
                     </button>
-                    <button
-                        onClick={handleClose}
-                        onMouseUp={(e) => e.currentTarget.blur()}
-                        title="Close stat block"
-                        style={{ padding: "4px 9px", fontSize: "13px", lineHeight: 1, background: "#58180D", color: "#fff", border: "none", borderRadius: "4px", cursor: "pointer", fontWeight: "bold" }}
-                    >
-                        ✕
-                    </button>
+                    <CloseButton />
                 </div>
             </div>
 

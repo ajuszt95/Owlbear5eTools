@@ -222,4 +222,24 @@ describe('renderer.ts - save DC annotation', () => {
         expect(findDcRoll('{@actSave con} {@dc 15}')?.save).toEqual({ ability: 'con', dc: 15 });
         expect(findDcRoll('{@dc 11} Intelligence saving throw')?.save).toEqual({ ability: 'int', dc: 11 });
     });
+
+    it('annotates plural "Saving Throws:" headers (real XMM data: Paralysis Gas)', () => {
+        const roll = findDcRoll('Constitution Saving Throws: {@dc 11}, each creature in a 30-foot Cone.');
+        expect(roll?.save).toEqual({ ability: 'con', dc: 11 });
+    });
+
+    it('leaves multi-ability saves unannotated (real MM data: bulette, target\'s choice — no single subject exists)', () => {
+        const roll = findDcRoll('Each of those creatures must succeed on a {@dc 16} Strength or Dexterity saving throw (target\'s choice) or be knocked prone.');
+        expect(roll?.save).toBeUndefined();
+    });
+
+    it('leaves parenthetical self-saves unannotated (real XMM data: zombie Undead Fortitude)', () => {
+        const roll = findDcRoll('If damage reduces the zombie to 0 Hit Points, it makes a Constitution saving throw ({@dc 5} plus the damage taken) unless the damage is Radiant.');
+        expect(roll?.save).toBeUndefined();
+    });
+
+    it('annotates non-integer DCs so the request builder rejects them with an error notice', () => {
+        const roll = findDcRoll('{@actSave dex} {@dc 18.5}');
+        expect(roll?.save).toEqual({ ability: 'dex', dc: 18.5 });
+    });
 });
