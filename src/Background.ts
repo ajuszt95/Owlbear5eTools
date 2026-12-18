@@ -33,6 +33,12 @@ const SAFETY_NET_GRACE_MS = 4_000;
 const PENDING_TTL_MS = 120_000;
 const BUFFER_TTL_MS = 60_000;
 
+// Stat-block popover placement: parked in the top-right corner, clear of OBR's
+// right-side menu. anchorPosition's coordinate space is undocumented, so these
+// constants are calibrated in the live client (see the group-roll design spec).
+const MARGIN = 8;
+const RIGHT_CLEARANCE = 0;
+
 type LooseRecord = Record<string, unknown>;
 
 interface SafetyNetPending {
@@ -212,16 +218,33 @@ export function initBackground() {
                     },
                 },
             ],
-            onClick(context) {
+            async onClick(context) {
                 const tokenId = context.items[0].id;
                 const hasMonster = context.items[0].metadata[METADATA_KEY];
 
+                if (hasMonster) {
+                    // Top-right corner, clear of the right-side menu, and kept
+                    // open while the GM selects target tokens on the map
+                    // (click-away would close the popover mid-selection).
+                    const viewportWidth = await OBR.viewport.getWidth();
+                    await OBR.popover.open({
+                        id: `${EXTENSION_ID}/view-popover`,
+                        url: `${import.meta.env.BASE_URL}#/view?id=${tokenId}`,
+                        height: 600,
+                        width: 350,
+                        disableClickAway: true,
+                        anchorReference: "POSITION",
+                        anchorPosition: { left: viewportWidth - MARGIN - RIGHT_CLEARANCE, top: MARGIN },
+                        anchorOrigin: { horizontal: "RIGHT", vertical: "TOP" },
+                        transformOrigin: { horizontal: "RIGHT", vertical: "TOP" },
+                    });
+                    return;
+                }
+
                 OBR.popover.open({
-                    id: hasMonster ? `${EXTENSION_ID}/view-popover` : `${EXTENSION_ID}/import-popover`,
-                    url: hasMonster
-                        ? `${import.meta.env.BASE_URL}#/view?id=${tokenId}`
-                        : `${import.meta.env.BASE_URL}#/import?id=${tokenId}`,
-                    height: hasMonster ? 600 : 300,
+                    id: `${EXTENSION_ID}/import-popover`,
+                    url: `${import.meta.env.BASE_URL}#/import?id=${tokenId}`,
+                    height: 300,
                     width: 350,
                 });
             },
