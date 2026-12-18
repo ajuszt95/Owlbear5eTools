@@ -36,8 +36,10 @@ const BUFFER_TTL_MS = 60_000;
 // Stat-block popover placement: parked in the top-right corner, clear of OBR's
 // right-side menu. anchorPosition's coordinate space is undocumented, so these
 // constants are calibrated in the live client (see the group-roll design spec).
+// Calibration finding: viewport.getWidth() spans the full window width — the
+// right menu OVERLAYS the scene — so RIGHT_CLEARANCE must cover the menu width.
 const MARGIN = 8;
-const RIGHT_CLEARANCE = 0;
+const RIGHT_CLEARANCE = 360;
 
 type LooseRecord = Record<string, unknown>;
 
@@ -228,10 +230,10 @@ export function initBackground() {
                     // (click-away would close the popover mid-selection).
                     const viewportWidth = await OBR.viewport.getWidth();
                     // TEMP calibration debug — remove once MARGIN/RIGHT_CLEARANCE
-                    // are finalized. Reports the numbers needed to deduce
-                    // anchorPosition's coordinate space and the menu width.
+                    // are finalized. screen.* shares the top window's monitor;
+                    // the background iframe itself is 1x1 so window.* is useless.
                     void OBR.notification.show(
-                        `DBG vw=${viewportWidth} win=${window.innerWidth}x${window.innerHeight} anchorLeft=${viewportWidth - MARGIN - RIGHT_CLEARANCE}`,
+                        `DBG vw=${viewportWidth} screen=${screen.width}x${screen.height} anchorLeft=${viewportWidth - MARGIN - RIGHT_CLEARANCE} clearance=${RIGHT_CLEARANCE}`,
                         "INFO",
                     );
                     await OBR.popover.open({
